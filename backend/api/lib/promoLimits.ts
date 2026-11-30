@@ -10,6 +10,7 @@
  * ninguém passa do limite.
  */
 import crypto from 'crypto';
+import { planMonthsFromCode } from './membershipPlans';
 
 export const DEFAULT_PER_MEMBER_LIMIT = 1;
 export const MAX_PER_MEMBER_LIMIT = 99;
@@ -30,6 +31,10 @@ export const PROMO_LIMIT_SCHEMA_SQL = [
    )`,
   `CREATE INDEX IF NOT EXISTS partner_discount_uses_member_idx ON partner_discount_uses("discountId", "userId")`,
   `CREATE INDEX IF NOT EXISTS partner_discount_uses_validation_idx ON partner_discount_uses("validationId")`,
+  // Exclusiva por plano: só quem assinou estes planos (meses: 1, 3, 6, 12…); null = todos os associados.
+  `ALTER TABLE partner_discounts ADD COLUMN IF NOT EXISTS "eligiblePlanMonths" INTEGER[]`,
+  // …e, opcionalmente, só quem assinou esse plano nos últimos N dias (null = qualquer data, enquanto o plano vale)
+  `ALTER TABLE partner_discounts ADD COLUMN IF NOT EXISTS "planWithinDays" INTEGER`,
 ];
 
 export class PromoLimitError extends Error {
@@ -127,9 +132,11 @@ export async function annotateWithUsage<T extends { id: string; perMemberLimit?:
 ) {
   const ids = discounts.map((d) => d.id);
   const withTotal = discounts.filter((d) => totalLimitOf(d) != null).map((d) => d.id);
-  const [mine, totals] = await Promise.all([
+  const needsPlan = !!userId && discounts.some((d) => eligiblePlansOf(d));
+  const [mine, totals, purchases] = await Promise.all([
     userId ? memberUsage(db, userId, ids) : Promise.resolve({} as Record<string, Usage>),
     totalUsage(db, withTotal),
+    needsPlan ? memberPlanPurchases(db, userId!) : Promise.resolve([] as PlanPurchase[]),
   ]);
   return discounts.map((d) => {
     const per = perMemberLimitOf(d);
@@ -139,20 +146,25 @@ export async function annotateWithUsage<T extends { id: string; perMemberLimit?:
     const remainingForMember = Math.max(0, per - used);
     const soldOut = remainingTotal === 0;
     const exhausted = !!userId && remainingForMember === 0;
+    const notEligible = !!userId && !planEligible(d, purchases);
     return {
       ...d,
       perMemberLimit: per,
       totalLimit: total,
       limitLabel: limitLabel(d),
+      eligiblePlanMonths: eligiblePlansOf(d),
+      planWithinDays: Number((d as any).planWithinDays) > 0 ? Number((d as any).planWithinDays) : null,
+      eligibilityLabel: eligibilityLabel(d),
       remainingTotal,
       soldOut,
       ...(userId
         ? {
             usedByMember: used,
-            remainingForMember: soldOut ? 0 : remainingForMember,
+            remainingForMember: soldOut || notEligible ? 0 : remainingForMember,
             lastUsedAt: mine[d.id]?.lastUsedAt || null,
-            available: !soldOut && !exhausted,
-            unavailableReason: soldOut ? 'SOLD_OUT' : exhausted ? 'MEMBER_LIMIT' : null,
+            eligible: !notEligible,
+            available: !soldOut && !exhausted && !notEligible,
+            unavailableReason: soldOut ? 'SOLD_OUT' : notEligible ? 'PLAN_REQUIRED' : exhausted ? 'MEMBER_LIMIT' : null,
           }
         : {}),
     };
@@ -203,7 +215,8 @@ export async function registerUses(
 
     const discounts: any[] = ids.length
       ? await tx.$queryRawUnsafe(
-          `SELECT id, name, "perMemberLimit", "totalLimit", "isActive", "validFrom", "validUntil", "archivedAt"
+          `SELECT id, name, "perMemberLimit", "totalLimit", "isActive", "validFrom", "validUntil", "archivedAt",
+                  "eligiblePlanMonths", "planWithinDays"
              FROM partner_discounts WHERE id = ANY($1::text[]) AND "partnerId" = $2`,
           ids,
           partnerId,
@@ -219,6 +232,7 @@ export async function registerUses(
     }
 
     const mine = await memberUsage(tx, userId, ids, validationId);
+    const purchases = discounts.some((d) => eligiblePlansOf(d)) ? await memberPlanPurchases(tx, userId) : [];
     const totals = await totalUsage(tx, withTotal.map((d) => d.id), validationId);
     const now = Date.now();
     for (const it of items) {
@@ -229,6 +243,9 @@ export async function registerUses(
         (!d.validFrom || new Date(d.validFrom).getTime() <= now) &&
         (!d.validUntil || new Date(d.validUntil).getTime() >= now);
       if (!active) throw new PromoLimitError(`"${d.name}" não está valendo agora.`, 'PROMO_INACTIVE', d.id);
+      if (!planEligible(d, purchases)) {
+        throw new PromoLimitError(`"${d.name}" é ${eligibilityLabel(d)?.toLowerCase()}: este associado não tem esse plano.`, 'PLAN_REQUIRED', d.id);
+      }
       const per = perMemberLimitOf(d);
       const left = per - (mine[d.id]?.used || 0);
       if (it.quantity > left) {
@@ -269,4 +286,106 @@ export async function registerUses(
     }
     return { items };
   });
+}
+
+
+// ---------------------------------------------------------------- exclusiva por plano
+
+export const MAX_PLAN_WITHIN_DAYS = 3650;
+
+export function planName(months: number) {
+  return ({ 1: 'Mensal', 3: 'Trimestral', 6: 'Semestral', 12: 'Anual' } as Record<number, string>)[months] || `${months} meses`;
+}
+
+/** [] | null → null (todos). Aceita [12], ["12"], "12,6". */
+export function normalizeEligiblePlans(v: any, current?: any): number[] | null {
+  if (v === undefined) return eligiblePlansOf({ eligiblePlanMonths: current });
+  if (v === null || v === '') return null;
+  const list = (Array.isArray(v) ? v : String(v).split(',')).map((x: any) => Number(x));
+  if (list.some((n) => !Number.isInteger(n) || n < 1 || n > 60)) {
+    throw Object.assign(new Error('Plano inválido'), { status: 400 });
+  }
+  const uniq = [...new Set(list)].sort((a, b) => a - b);
+  return uniq.length ? uniq : null;
+}
+
+export function normalizePlanWithinDays(v: any, current?: any): number | null {
+  if (v === undefined) return current != null ? Number(current) : null;
+  if (v === null || v === '' || v === 0 || v === '0') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_PLAN_WITHIN_DAYS) {
+    throw Object.assign(new Error('Dias inválidos'), { status: 400 });
+  }
+  return n;
+}
+
+export function eligiblePlansOf(d: any): number[] | null {
+  const raw = d?.eligiblePlanMonths;
+  if (!raw) return null;
+  const list = (Array.isArray(raw) ? raw : String(raw).replace(/[{}]/g, '').split(','))
+    .map((x: any) => Number(x))
+    .filter((n: number) => Number.isInteger(n) && n > 0);
+  return list.length ? list : null;
+}
+
+/** "Exclusivo plano Anual" · "Exclusivo planos Semestral e Anual · assinado nos últimos 30 dias" */
+export function eligibilityLabel(d: any): string | null {
+  const plans = eligiblePlansOf(d);
+  if (!plans) return null;
+  const names = plans.map(planName);
+  const list = names.length === 1 ? `plano ${names[0]}` : `planos ${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`;
+  const within = Number(d?.planWithinDays) > 0 ? ` · assinado nos últimos ${Number(d.planWithinDays)} dias` : '';
+  return `Exclusivo ${list}${within}`;
+}
+
+export type PlanPurchase = { months: number; paidAt: Date; coverageEnd: Date };
+
+/** Meses comprados num pagamento (plano do checkout ou, na renovação manual, os dias lançados). */
+function monthsOfPayment(p: any): number | null {
+  const fromCode = planMonthsFromCode(p.planCode);
+  if (fromCode) return fromCode;
+  if (Number(p.planMonths) > 0) return Number(p.planMonths);
+  const days = Number(p.gatewayData?.days);
+  if (days > 0) return Math.max(1, Math.round(days / 30.4));
+  return null;
+}
+
+/** Planos pagos do associado ainda valendo (aprovados, de qualquer forma: Asaas ou renovação manual). */
+export async function memberPlanPurchases(db: any, userId: string, now = Date.now()): Promise<PlanPurchase[]> {
+  if (!userId) return [];
+  const rows: any[] = await db.$queryRawUnsafe(
+    `SELECT "planCode", "planMonths", "paidAt", "createdAt", "gatewayData"
+       FROM payments
+      WHERE "userId" = $1 AND type = 'MEMBERSHIP' AND status = 'APPROVED'
+        AND COALESCE("paidAt", "createdAt") > NOW() - INTERVAL '10 years'
+      ORDER BY COALESCE("paidAt", "createdAt") DESC LIMIT 60`,
+    userId,
+  );
+  const out: PlanPurchase[] = [];
+  for (const r of rows) {
+    const months = monthsOfPayment(r);
+    if (!months) continue;
+    const paidAt = new Date(r.paidAt || r.createdAt);
+    const coverageEnd = new Date(paidAt);
+    coverageEnd.setMonth(coverageEnd.getMonth() + months);
+    out.push({ months, paidAt, coverageEnd });
+  }
+  return out;
+}
+
+/**
+ * O associado pode usar a promoção exclusiva? Precisa de um pagamento de um dos planos escolhidos
+ * que ainda esteja valendo (pago há menos tempo que a duração do plano + o que ele acumulou),
+ * e — se a loja escolheu — feito nos últimos N dias.
+ */
+export function planEligible(d: any, purchases: PlanPurchase[], now = Date.now()) {
+  const plans = eligiblePlansOf(d);
+  if (!plans) return true;
+  const within = Number(d?.planWithinDays) > 0 ? Number(d.planWithinDays) : null;
+  return purchases.some(
+    (p) =>
+      plans.includes(p.months) &&
+      p.coverageEnd.getTime() >= now &&
+      (within == null || p.paidAt.getTime() >= now - within * 86400000),
+  );
 }

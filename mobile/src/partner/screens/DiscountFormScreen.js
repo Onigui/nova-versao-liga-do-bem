@@ -79,6 +79,18 @@ export function buildDiscountPayload(form) {
   } else {
     body.totalLimit = null;
   }
+
+  // Quem pode usar: todos os associados ou só quem tem os planos escolhidos
+  const plans = Array.isArray(form.eligiblePlans) ? form.eligiblePlans : [];
+  body.eligiblePlanMonths = plans.length ? [...plans].sort((a, b) => a - b) : null;
+  const withinText = String(form.planWithinDays ?? '').trim();
+  if (plans.length && withinText) {
+    const within = Number(withinText);
+    if (!Number.isInteger(within) || within < 1 || within > 3650) return {error: 'Dias desde a assinatura: de 1 a 3650.'};
+    body.planWithinDays = within;
+  } else {
+    body.planWithinDays = null;
+  }
   return {body};
 }
 
@@ -133,6 +145,33 @@ function KindCard({k, active, onPress}) {
   );
 }
 
+const DEFAULT_PLANS = [
+  {months: 1, name: 'Mensal'},
+  {months: 3, name: 'Trimestral'},
+  {months: 6, name: 'Semestral'},
+  {months: 12, name: 'Anual'},
+];
+
+function PlanChip({label, active, onPress, testID}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      testID={testID}
+      accessibilityRole="checkbox"
+      accessibilityState={{checked: active}}
+      style={{
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 999,
+        borderWidth: 1.5,
+        borderColor: active ? COLORS.primary : COLORS.border,
+        backgroundColor: active ? COLORS.primarySoft : '#FFFFFF',
+      }}>
+      <Text style={{fontWeight: '700', color: active ? COLORS.primary : COLORS.text}}>{label}</Text>
+    </Pressable>
+  );
+}
+
 export default function DiscountFormScreen({route, navigation}) {
   const {api, partner} = usePartner();
   const existing = route?.params?.discount;
@@ -156,7 +195,17 @@ export default function DiscountFormScreen({route, navigation}) {
     isActive: existing ? !!existing.isActive : true,
     perMemberLimit: String(existing?.perMemberLimit || 1),
     totalLimit: existing?.totalLimit ? String(existing.totalLimit) : '',
+    eligiblePlans: Array.isArray(existing?.eligiblePlanMonths) ? existing.eligiblePlanMonths : [],
+    planWithinDays: existing?.planWithinDays ? String(existing.planWithinDays) : '',
   });
+  const planOptions = (route?.params?.plans?.length ? route.params.plans : DEFAULT_PLANS).filter(
+    (p, i, all) => p.months > 0 && all.findIndex(q => q.months === p.months) === i,
+  );
+  const togglePlan = months =>
+    setForm(f => {
+      const has = f.eligiblePlans.includes(months);
+      return {...f, eligiblePlans: has ? f.eligiblePlans.filter(m => m !== months) : [...f.eligiblePlans, months]};
+    });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = patch => setForm(f => ({...f, ...patch}));
@@ -352,6 +401,40 @@ export default function DiscountFormScreen({route, navigation}) {
             testID="limite-total"
           />
         </View>
+        <Text style={[ui.label, {marginTop: 4, marginBottom: 8}]}>Quem pode usar</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 6}}>
+          <PlanChip
+            label="Todos os associados"
+            active={!form.eligiblePlans.length}
+            onPress={() => set({eligiblePlans: [], planWithinDays: ''})}
+            testID="plano-todos"
+          />
+          {planOptions.map(p => (
+            <PlanChip
+              key={p.months}
+              label={`Plano ${p.name}`}
+              active={form.eligiblePlans.includes(p.months)}
+              onPress={() => togglePlan(p.months)}
+              testID={`plano-${p.months}`}
+            />
+          ))}
+        </View>
+        {form.eligiblePlans.length ? (
+          <Field
+            label="Só quem assinou nos últimos (dias) — opcional"
+            placeholder="Qualquer data"
+            keyboardType="number-pad"
+            value={form.planWithinDays}
+            onChangeText={v => set({planWithinDays: v.replace(/\D/g, '').slice(0, 4)})}
+            hint="Vazio: vale para quem tem o plano, não importa quando assinou. Ex.: 30 = assinou no último mês."
+            testID="plano-dias"
+          />
+        ) : null}
+        <Text style={[ui.muted, {fontSize: 12, marginBottom: 12}]}>
+          {form.eligiblePlans.length
+            ? 'Todos veem a promoção no app, mas só quem tem o plano escolhido consegue usar. Bom para convencer a pessoa a assinar.'
+            : 'Qualquer associado com a carteirinha em dia pode usar.'}
+        </Text>
         <View style={[ui.row, {justifyContent: 'space-between', marginBottom: 4}]}>
           <View style={{flex: 1}}>
             <Text style={{fontWeight: '700', color: COLORS.text}}>Promoção ativa</Text>

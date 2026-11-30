@@ -20,7 +20,8 @@ const ICON = {
 export default function PromoCard({discount: d, accent = '#7C3AED', soft = '#F5F3FF'}) {
   const p = describePromo(d);
   // Vem do servidor quando o associado está logado: promoção já aproveitada ou esgotada
-  const used = d?.available === false || (d?.soldOut && d?.available !== true);
+  const used =
+    d?.unavailableReason !== 'PLAN_REQUIRED' && (d?.available === false || (d?.soldOut && d?.available !== true));
   const until = d?.validUntil
     ? new Date(d.validUntil).toLocaleDateString('pt-BR', {timeZone: 'America/Sao_Paulo'})
     : null;
@@ -56,7 +57,19 @@ export default function PromoCard({discount: d, accent = '#7C3AED', soft = '#F5F
             {d.remainingTotal != null && d.remainingTotal > 0 ? ` · restam ${d.remainingTotal}` : ''}
           </Text>
         ) : null}
-        {used ? (
+        {d?.eligibilityLabel ? (
+          <View style={styles.planPill} testID="promo-exclusiva">
+            <Ionicons name="star" size={12} color="#B45309" />
+            <Text style={styles.planText}>{d.eligibilityLabel}</Text>
+          </View>
+        ) : null}
+        {d?.unavailableReason === 'PLAN_REQUIRED' ? (
+          <Text style={[styles.until, {color: '#B45309'}]} testID="promo-precisa-plano">
+            {d.planWithinDays
+              ? `Assine este plano para ganhar (vale por ${d.planWithinDays} dias após a assinatura).`
+              : 'Assine este plano para ganhar.'}
+          </Text>
+        ) : used ? (
           <View style={styles.usedPill} testID="promo-usada">
             <Ionicons name={d.unavailableReason === 'SOLD_OUT' ? 'close-circle' : 'checkmark-circle'} size={13} color="#6B7280" />
             <Text style={styles.usedText}>
@@ -101,6 +114,10 @@ const styles = StyleSheet.create({
   savingsText: {color: '#FFFFFF', fontSize: 10, ...F.heavy, },
   info: {flex: 1, padding: 12, justifyContent: 'center'},
   cardUsed: {opacity: 0.6},
+  planPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start',
+    backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, marginTop: 6},
+  planText: {...F.bold, fontSize: 11, color: '#B45309'},
   usedPill: {
     flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start',
     backgroundColor: '#F3F4F6', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, marginTop: 6},

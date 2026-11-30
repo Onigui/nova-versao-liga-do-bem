@@ -1092,6 +1092,15 @@
                             <small style="color:#64748B">Ex.: brinde para os 50 primeiros. Quando acabar, a promoção some do app sozinha. Depois do primeiro uso, o total só pode aumentar.</small>
                         </div>
                         <div class="form-group">
+                            <label>Quem pode usar</label>
+                            <div id="discountPlans" style="display:flex;flex-wrap:wrap;gap:10px"></div>
+                            <small style="color:#64748B">Nenhum plano marcado = todos os associados. Marcando planos, todos veem a promoção, mas só quem tem o plano consegue usar.</small>
+                        </div>
+                        <div class="form-group" id="discountWithinRow" style="display:none">
+                            <label>Só quem assinou nos últimos (dias) — opcional</label>
+                            <input id="discountWithinDays" type="number" min="1" max="3650" step="1" class="form-input" placeholder="Qualquer data">
+                        </div>
+                        <div class="form-group">
                             <label><input type="checkbox" id="discountActive" checked> Ativo</label>
                         </div>
                     </div>
@@ -6258,6 +6267,30 @@
             select.innerHTML = (data.companies || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('') || '<option value="">Nenhuma empresa</option>';
         }
 
+        let discountPlanOptions = null;
+        /** Planos da ONG para "exclusiva para o plano Anual" (meses: 1, 3, 6, 12…). */
+        async function renderDiscountPlans(selected) {
+            const box = document.getElementById('discountPlans');
+            if (!discountPlanOptions) {
+                try {
+                    const r = await fetch(`${API_BASE_URL}/api/membership/plans`);
+                    const d = await r.json();
+                    discountPlanOptions = (d.plans || []).map(p => ({ months: Number(p.months), name: p.name }));
+                } catch { discountPlanOptions = []; }
+                if (!discountPlanOptions.length) discountPlanOptions = [{months:1,name:'Mensal'},{months:3,name:'Trimestral'},{months:6,name:'Semestral'},{months:12,name:'Anual'}];
+            }
+            const seen = new Set();
+            box.innerHTML = discountPlanOptions.filter(p => !seen.has(p.months) && seen.add(p.months)).map(p =>
+                `<label style="display:flex;align-items:center;gap:6px;border:1px solid #E2E8F0;border-radius:999px;padding:6px 12px">
+                   <input type="checkbox" value="${p.months}" ${selected.includes(p.months) ? 'checked' : ''} onchange="syncDiscountWithin()"> ${escHtml(p.name)}</label>`).join('');
+            syncDiscountWithin();
+        }
+        function syncDiscountWithin() {
+            const any = document.querySelectorAll('#discountPlans input:checked').length > 0;
+            document.getElementById('discountWithinRow').style.display = any ? '' : 'none';
+            if (!any) document.getElementById('discountWithinDays').value = '';
+        }
+
         async function openDiscountModal(discount = null) {
             await populateDiscountPartners();
             document.getElementById('discountModalTitle').textContent = discount ? 'Editar Desconto' : 'Novo Desconto';
@@ -6277,6 +6310,8 @@
             document.getElementById('discountActive').checked = discount?.isActive !== false;
             document.getElementById('discountPerMember').value = discount?.perMemberLimit || 1;
             document.getElementById('discountTotal').value = discount?.totalLimit || '';
+            document.getElementById('discountWithinDays').value = discount?.planWithinDays || '';
+            renderDiscountPlans(discount?.eligiblePlanMonths || []);
             openModal('discountModal');
         }
 
@@ -6313,6 +6348,11 @@
                 validUntil: document.getElementById('discountValidUntil').value || null,
                 isActive: document.getElementById('discountActive').checked,
                 perMemberLimit: Number(document.getElementById('discountPerMember').value) || 1,
+                eligiblePlanMonths: (() => {
+                    const m = [...document.querySelectorAll('#discountPlans input:checked')].map(i => Number(i.value));
+                    return m.length ? m : null;
+                })(),
+                planWithinDays: document.getElementById('discountWithinDays').value === '' ? null : Number(document.getElementById('discountWithinDays').value),
                 totalLimit: document.getElementById('discountTotal').value === '' ? null : Number(document.getElementById('discountTotal').value),
             };
             if (!payload.partnerId || !payload.name) {

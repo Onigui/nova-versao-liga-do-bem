@@ -128,6 +128,47 @@ describe('promoção com limite', () => {
     expect(textOf(tree.root)).not.toContain('Atendimento registrado');
   });
 
+  test('formulário: exclusiva por plano e "assinou nos últimos X dias"', () => {
+    expect(buildDiscountPayload(base).body).toMatchObject({eligiblePlanMonths: null, planWithinDays: null});
+    expect(buildDiscountPayload({...base, eligiblePlans: [12, 6], planWithinDays: '30'}).body).toMatchObject({
+      eligiblePlanMonths: [6, 12],
+      planWithinDays: 30,
+    });
+    // dias só valem com plano escolhido
+    expect(buildDiscountPayload({...base, eligiblePlans: [], planWithinDays: '30'}).body.planWithinDays).toBeNull();
+    expect(buildDiscountPayload({...base, eligiblePlans: [12], planWithinDays: '0'}).error).toMatch(/1 a 3650/);
+  });
+
+  test('balcão: associado sem o plano aparece bloqueado com o motivo', async () => {
+    mockCtx.api.mockImplementation(async (method, path) =>
+      path === '/partner/validate'
+        ? {
+            valid: true,
+            validationId: 'v5',
+            member: {name: 'Ana'},
+            discounts: [
+              {id: 'lanche', name: 'Lanche grátis', label: 'Brinde', available: false, remainingForMember: 0, unavailableReason: 'PLAN_REQUIRED', eligibilityLabel: 'Exclusivo plano Anual'},
+            ],
+          }
+        : {message: 'ok'},
+    );
+    let tree;
+    await act(async () => {
+      tree = renderer.create(<ValidationResultScreen route={{params: {code: 'x'}}} navigation={nav} />);
+    });
+    await flush();
+    expect(textOf(tree.root)).toContain('Exclusivo plano Anual: este associado não tem');
+  });
+
+  test('app do associado: selo de exclusiva e convite para assinar', () => {
+    const t = renderer.create(
+      <PromoCard discount={{id: 'l', name: 'Lanche', kind: 'OTHER', benefitText: 'Lanche grátis', eligibilityLabel: 'Exclusivo plano Anual', available: false, unavailableReason: 'PLAN_REQUIRED'}} />,
+    );
+    expect(textOf(t.root)).toContain('Exclusivo plano Anual');
+    expect(textOf(t.root)).toContain('Assine este plano para ganhar');
+    expect(textOf(t.root)).not.toContain('Você já usou');
+  });
+
   test('app do associado: "Você já usou" e limite no cartão da promoção', () => {
     const used = renderer.create(
       <PromoCard discount={{id: 'a', name: 'Lanche', kind: 'OTHER', benefitText: 'Lanche grátis', limitLabel: '1 por associado', available: false, lastUsedAt: '2026-11-02T15:00:00Z'}} />,
