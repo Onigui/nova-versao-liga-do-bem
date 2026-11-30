@@ -210,6 +210,46 @@ async function main() {
   const m2 = (mine.body?.discounts || []).find((d: any) => d.id === d2);
   check('parceiro vê quantas vezes foi usada (soma das quantidades)', m2?.uses === 3, m2);
 
+  // ------------------------------------------------------------ 1b. promoção exclusiva por plano
+  console.log('\nPromoção exclusiva por plano');
+  await runAsSystem(async () => {
+    const pays: [string, number, number][] = [[U.ana, 12, 10], [U.bia, 1, 5], [U.caio, 12, 200]];
+    for (const [uid, months, daysAgo] of pays) {
+      await db.$executeRawUnsafe(
+        `INSERT INTO payments (id, amount, description, type, status, gateway, "userId", "planMonths", "paidAt", "orgId", "createdAt", "updatedAt")
+         VALUES ($1, 100, 'Carteirinha', 'MEMBERSHIP', 'APPROVED', 'ASAAS', $2, $3, NOW() - ($4 || ' days')::interval, 'org_liga', NOW(), NOW())`,
+        `${uid}_pay${months}`, uid, months, String(daysAgo),
+      );
+    }
+  });
+  const pAnual = await call(handler, 'POST', '/api/partner/discounts', {
+    token: T.owner, body: { name: 'Lanche do anual', kind: 'OTHER', benefitText: 'Lanche grátis', eligiblePlanMonths: [12] },
+  });
+  check('loja cria promoção exclusiva do plano Anual', pAnual.status === 201 && JSON.stringify(pAnual.body?.discount?.eligiblePlanMonths) === '[12]' && pAnual.body?.discount?.eligibilityLabel === 'Exclusivo plano Anual', pAnual.body);
+  const pNovo = await call(handler, 'POST', '/api/partner/discounts', {
+    token: T.owner, body: { name: 'Brinde anual novo', kind: 'OTHER', benefitText: 'Caneca', eligiblePlanMonths: [12], planWithinDays: 30 },
+  });
+  check('…e outra só para quem assinou o anual nos últimos 30 dias', pNovo.status === 201 && pNovo.body?.discount?.planWithinDays === 30, pNovo.body);
+  const plansList = await call(handler, 'GET', '/api/partner/discounts', { token: T.owner });
+  check('app do parceiro recebe os planos da ONG para escolher', Array.isArray(plansList.body?.plans) && plansList.body.plans.some((p: any) => p.months === 12), plansList.body?.plans);
+  const da = pAnual.body.discount.id;
+  const dn = pNovo.body.discount.id;
+  const find = (r: Res, id2: string) => (r.body?.discounts || []).find((d: any) => d.id === id2);
+  const vAna = await call(handler, 'POST', '/api/partner/validate', { token: T.owner, body: { code: card(U.ana) } });
+  check('Ana (anual há 10 dias) pode as duas', find(vAna, da)?.available === true && find(vAna, dn)?.available === true, [find(vAna, da), find(vAna, dn)]);
+  const vBia = await call(handler, 'POST', '/api/partner/validate', { token: T.owner, body: { code: card(U.bia) } });
+  check('Bia (mensal) vê bloqueada: exclusiva do anual', find(vBia, da)?.available === false && find(vBia, da)?.unavailableReason === 'PLAN_REQUIRED', find(vBia, da));
+  const tryBia = await call(handler, 'PATCH', `/api/partner/validations/${vBia.body.validationId}`, { token: T.owner, body: { items: [{ discountId: da }] } });
+  check('servidor recusa a Bia mesmo se o app tentar', tryBia.status === 409 && tryBia.body?.code === 'PLAN_REQUIRED', tryBia);
+  const vCaio = await call(handler, 'POST', '/api/partner/validate', { token: T.caixa2, body: { code: card(U.caio) } });
+  check('Caio (anual há 200 dias): pode a geral do anual, não a dos últimos 30 dias', find(vCaio, da)?.available === true && find(vCaio, dn)?.unavailableReason === 'PLAN_REQUIRED', [find(vCaio, da), find(vCaio, dn)]);
+  const anon = await call(handler, 'GET', '/api/partners', { org: 'liga-do-bem' });
+  const anonA = (anon.body?.partners || []).flatMap((p: any) => p.discounts || []).find((d: any) => d.id === da);
+  check('todo mundo vê a promoção com o selo de exclusiva', anonA?.eligibilityLabel === 'Exclusivo plano Anual', anonA);
+  const biaApp = await call(handler, 'GET', '/api/partners', { token: T.bia });
+  const biaA = (biaApp.body?.partners || []).flatMap((p: any) => p.discounts || []).find((d: any) => d.id === da);
+  check('no app da Bia aparece, mas como "assine para ganhar"', biaA?.unavailableReason === 'PLAN_REQUIRED', biaA);
+
   // ------------------------------------------------------------ 2. vaquinhas
   console.log('\nVaquinhas');
   const animalId = id('a_thor');
@@ -311,6 +351,16 @@ async function main() {
   check('dono renova por mais 30 dias', ren.status === 200, ren);
   const after = await call(handler, 'GET', '/api/lostfound', { org: 'liga-do-bem' });
   check('aviso renovado volta para o mapa', (after.body?.reports || []).some((r: any) => r.id === lfId), (after.body?.reports || []).map((r: any) => r.id));
+
+  // ------------------------------------------------------------ 5. renovação manual conta como plano
+  console.log('\nRenovação manual e promoção por plano');
+  const renew = await call(handler, 'POST', '/api/admin/memberships/renew', { token: T.admin, body: { membershipId: `${U.bia}_m`, days: 365 } });
+  check('renovação manual de 365 dias pelo painel', renew.status === 200, renew);
+  const vBia2 = await call(handler, 'POST', '/api/partner/validate', { token: T.owner, body: { code: card(U.bia) } });
+  check('…conta como plano anual (agora a Bia pode)', find(vBia2, da)?.available === true, find(vBia2, da));
+  const okBia = await call(handler, 'PATCH', `/api/partner/validations/${vBia2.body.validationId}`, { token: T.owner, body: { items: [{ discountId: da }] } });
+  check('e o uso é registrado', okBia.status === 200, okBia);
+
 
   await db.$disconnect();
   console.log(`\n${passed} ok, ${failures.length} falha(s)`);

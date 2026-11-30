@@ -10,7 +10,7 @@ import bcrypt from 'bcryptjs';
 import { refreshPartnerCoords } from './geocode';
 import { BENEFIT_TEXT_MAX, PROMO_KINDS, PROMO_SCHEMA_SQL, describePromo, promoKind } from './promo';
 import { cardTokenSecret, cardShortCode, cardShortCodeExpiresAt, issueCardToken, parseCardCode, CARD_CODE_ERRORS } from './cardToken';
-import { isMembershipCurrentlyActive } from './membershipBilling';
+import { isMembershipCurrentlyActive, listMembershipPlans } from './membershipBilling';
 import { sendEmail, isEmailDeliveryConfigured, escapeHtml } from './email';
 import { handlePartnerPushRoutes, handleAdminPushRoutes } from './partnerPush';
 import { issueManualAccessCode, accessCodeMessage } from './accessCode';
@@ -25,6 +25,10 @@ import {
   normalizeTotalLimit,
   normalizeUseItems,
   perMemberLimitOf,
+  eligibilityLabel,
+  eligiblePlansOf,
+  normalizeEligiblePlans,
+  normalizePlanWithinDays,
   registerUses,
   totalLimitOf,
 } from './promoLimits';
@@ -198,6 +202,10 @@ export function formatDiscount(d: any) {
     perMemberLimit: perMemberLimitOf(d),
     totalLimit: totalLimitOf(d),
     limitLabel: limitLabel(d),
+    /** Exclusiva por plano: meses dos planos aceitos (null = todos) e "assinou nos últimos N dias". */
+    eligiblePlanMonths: eligiblePlansOf(d),
+    planWithinDays: Number(d.planWithinDays) > 0 ? Number(d.planWithinDays) : null,
+    eligibilityLabel: eligibilityLabel(d),
     /** Selo do cartão no app do membro: "20% OFF", "R$ 10 OFF", "Por R$ 69,90", "Leve 3, pague 2". */
     badge: p.badge,
     /** Linha principal: "20% de desconto", "De R$ 89,90 por R$ 69,90"… */
@@ -224,9 +232,13 @@ export async function saveDiscount(db: any, partnerId: string, current: any | nu
   const isActive = body.isActive === undefined ? undefined : Boolean(body.isActive);
   let perMemberLimit: number;
   let totalLimit: number | null;
+  let eligiblePlans: number[] | null;
+  let planWithinDays: number | null;
   try {
     perMemberLimit = normalizePerMemberLimit(body.perMemberLimit, current?.perMemberLimit);
     totalLimit = normalizeTotalLimit(body.totalLimit, current?.totalLimit);
+    eligiblePlans = normalizeEligiblePlans(body.eligiblePlanMonths, current?.eligiblePlanMonths);
+    planWithinDays = eligiblePlans ? normalizePlanWithinDays(body.planWithinDays, current?.planWithinDays) : null;
   } catch (e: any) {
     throw new HttpError(400, e.message);
   }
@@ -304,11 +316,13 @@ export async function saveDiscount(db: any, partnerId: string, current: any | nu
     await db.$executeRawUnsafe(
       `INSERT INTO partner_discounts
          (id, "partnerId", name, description, percentage, "fixedAmount", "isActive", "validFrom", "validUntil",
-          kind, "promoPrice", "originalPrice", "benefitText", "perMemberLimit", "totalLimit", "createdAt", "updatedAt")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW())`,
+          kind, "promoPrice", "originalPrice", "benefitText", "perMemberLimit", "totalLimit",
+          "eligiblePlanMonths", "planWithinDays", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::int[], $17, NOW(), NOW())`,
       id, partnerId, merged.name, merged.description, merged.percentage, merged.fixedAmount,
       merged.isActive, merged.validFrom, merged.validUntil,
       merged.kind, merged.promoPrice, merged.originalPrice, merged.benefitText, perMemberLimit, totalLimit,
+      eligiblePlans, planWithinDays,
     );
     const rows: any[] = await db.$queryRawUnsafe(`SELECT * FROM partner_discounts WHERE id = $1`, id);
     return { created: true, discount: formatDiscount(rows[0]) };
@@ -317,11 +331,13 @@ export async function saveDiscount(db: any, partnerId: string, current: any | nu
       `UPDATE partner_discounts SET name = $1, description = $2, percentage = $3, "fixedAmount" = $4,
               "isActive" = $5, "validFrom" = $6, "validUntil" = $7,
               kind = $10, "promoPrice" = $11, "originalPrice" = $12, "benefitText" = $13,
-              "perMemberLimit" = $14, "totalLimit" = $15, "updatedAt" = NOW()
+              "perMemberLimit" = $14, "totalLimit" = $15, "eligiblePlanMonths" = $16::int[], "planWithinDays" = $17,
+              "updatedAt" = NOW()
         WHERE id = $8 AND "partnerId" = $9`,
       merged.name, merged.description, merged.percentage, merged.fixedAmount,
       merged.isActive, merged.validFrom, merged.validUntil, current.id, partnerId,
       merged.kind, merged.promoPrice, merged.originalPrice, merged.benefitText, perMemberLimit, totalLimit,
+      eligiblePlans, planWithinDays,
     );
     const rows: any[] = await db.$queryRawUnsafe(`SELECT * FROM partner_discounts WHERE id = $1`, current.id);
     return { created: false, discount: formatDiscount(rows[0]) };
@@ -838,7 +854,11 @@ export async function handlePartnerPortal(ctx: Ctx): Promise<boolean> {
           ORDER BY d."isActive" DESC, d."createdAt" DESC`,
         acc.partnerId,
       );
-      res.status(200).json({ discounts: rows.map((r) => ({ ...formatDiscount(r), uses: r.uses })) });
+      // Planos da ONG, para a loja escolher "exclusiva para o plano Anual" etc.
+      const plans = await listMembershipPlans(db)
+        .then((ps: any[]) => ps.map((p) => ({ months: p.months, name: p.name, code: p.code })))
+        .catch(() => []);
+      res.status(200).json({ discounts: rows.map((r) => ({ ...formatDiscount(r), uses: r.uses })), plans });
       return true;
     }
 

@@ -21,6 +21,8 @@ export function discountStatus(d, now = Date.now()) {
 export default function DiscountsScreen({navigation}) {
   const {api, isOwner} = usePartner();
   const [items, setItems] = useState(null);
+  // Planos da ONG (para "exclusiva para o plano Anual")
+  const [plans, setPlans] = useState(null);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -28,6 +30,7 @@ export default function DiscountsScreen({navigation}) {
     try {
       const r = await api('GET', '/partner/discounts');
       setItems(r.discounts);
+      if (Array.isArray(r.plans) && r.plans.length) setPlans(r.plans);
       setError('');
     } catch (e) {
       setError(e.message);
@@ -74,7 +77,7 @@ export default function DiscountsScreen({navigation}) {
             <Button
               title="Nova promoção"
               icon={<Icon name="add-circle" size={22} color="#FFFFFF" />}
-              onPress={() => navigation.navigate('DiscountForm')}
+              onPress={() => navigation.navigate('DiscountForm', {plans})}
               style={{marginBottom: 14}}
               testID="nova-promocao"
             />
@@ -92,7 +95,7 @@ export default function DiscountsScreen({navigation}) {
         return (
           <Pressable
             disabled={!isOwner}
-            onPress={() => navigation.navigate('DiscountForm', {discount: d})}>
+            onPress={() => navigation.navigate('DiscountForm', {discount: d, plans})}>
             <Card>
               <View
                 style={[

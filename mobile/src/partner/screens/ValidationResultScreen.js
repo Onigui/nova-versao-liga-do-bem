@@ -269,6 +269,8 @@ function PromoPick({d, qty, onChange}) {
   const reason =
     d.unavailableReason === 'SOLD_OUT'
       ? 'Esgotada'
+      : d.unavailableReason === 'PLAN_REQUIRED'
+      ? `${d.eligibilityLabel || 'Exclusiva para outro plano'}: este associado não tem`
       : d.lastUsedAt
       ? `Já usou em ${formatDateBR(d.lastUsedAt)}`
       : 'Já usou';
