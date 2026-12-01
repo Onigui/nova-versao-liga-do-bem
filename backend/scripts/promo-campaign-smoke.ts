@@ -384,7 +384,7 @@ async function main() {
   const anaR = await call(handler, 'GET', '/api/partners', { token: T.ana });
   const anaD = (anaR.body?.partners || []).flatMap((p: any) => p.discounts || []).find((d: any) => d.id === dr);
   check('…mas quem reservou continua vendo, com a reserva', !!anaD?.myReservation && anaD?.available === true, anaD);
-  const lst = await call(handler, 'GET', '/api/partner/reservations', { token: T.owner });
+  const lst = await call(handler, 'GET', '/api/partner/reservations?debug=1', { token: T.owner });
   const dbg: any[] = await runAsSystem(() => db.$queryRawUnsafe(`SELECT "partnerId", status, "expiresAt" > NOW() AS live, "orgId" FROM partner_discount_reservations WHERE "discountId" = $1`, dr));
   check('loja vê as 2 reservas ativas', (lst.body?.reservations || []).filter((r: any) => r.discountId === dr).length === 2, { body: lst.body, partnerId, dbg });
   const vbR = await call(handler, 'POST', '/api/partner/validate', { token: T.owner, body: { code: card(U.bia) } });

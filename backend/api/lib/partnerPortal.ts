@@ -870,7 +870,23 @@ export async function handlePartnerPortal(ctx: Ctx): Promise<boolean> {
 
     // Reservas ativas: associados que apertaram "Resgatar" e estão a caminho
     if (path === '/api/partner/reservations' && method === 'GET') {
-      res.status(200).json({ reservations: await partnerActiveReservations(db, acc.partnerId) });
+      const reservations = await partnerActiveReservations(db, acc.partnerId);
+      if (ctx.req?.query?.debug === '1') {
+        const q = async (sql: string, ...p: any[]) => db.$queryRawUnsafe(sql, ...p).catch((e: any) => String(e?.message || e));
+        res.status(200).json({
+          reservations,
+          debug: {
+            partnerId: acc.partnerId,
+            all: await q(`SELECT COUNT(*)::int n FROM partner_discount_reservations`),
+            mine: await q(`SELECT COUNT(*)::int n FROM partner_discount_reservations WHERE "partnerId" = $1`, acc.partnerId),
+            live: await q(`SELECT COUNT(*)::int n FROM partner_discount_reservations WHERE "partnerId" = $1 AND status = 'ACTIVE' AND "expiresAt" > NOW()`, acc.partnerId),
+            joinD: await q(`SELECT COUNT(*)::int n FROM partner_discount_reservations r JOIN partner_discounts d ON d.id = r."discountId" WHERE r."partnerId" = $1`, acc.partnerId),
+            now: await q(`SELECT NOW()::text AS now, current_setting('TimeZone') AS tz`),
+          },
+        });
+        return true;
+      }
+      res.status(200).json({ reservations });
       return true;
     }
 
