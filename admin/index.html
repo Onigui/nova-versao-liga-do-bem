@@ -1092,6 +1092,16 @@
                             <small style="color:#64748B">Ex.: brinde para os 50 primeiros. Quando acabar, a promoção some do app sozinha. Depois do primeiro uso, o total só pode aumentar.</small>
                         </div>
                         <div class="form-group">
+                            <label>Quando o associado aperta "Resgatar", segurar a unidade por</label>
+                            <select id="discountReservation" class="form-input">
+                                <option value="1h">1 hora</option>
+                                <option value="2h" selected>2 horas</option>
+                                <option value="4h">4 horas</option>
+                                <option value="day">Até o fim do dia</option>
+                            </select>
+                            <small style="color:#64748B">Só vale para promoção com quantidade total. Se a pessoa não vier no prazo, a unidade volta para o estoque.</small>
+                        </div>
+                        <div class="form-group">
                             <label>Quem pode usar</label>
                             <div id="discountPlans" style="display:flex;flex-wrap:wrap;gap:10px"></div>
                             <small style="color:#64748B">Nenhum plano marcado = todos os associados. Marcando planos, todos veem a promoção, mas só quem tem o plano consegue usar.</small>
@@ -6311,6 +6321,7 @@
             document.getElementById('discountPerMember').value = discount?.perMemberLimit || 1;
             document.getElementById('discountTotal').value = discount?.totalLimit || '';
             document.getElementById('discountWithinDays').value = discount?.planWithinDays || '';
+            document.getElementById('discountReservation').value = discount?.reservationWindow || '2h';
             renderDiscountPlans(discount?.eligiblePlanMonths || []);
             openModal('discountModal');
         }
@@ -6353,6 +6364,7 @@
                     return m.length ? m : null;
                 })(),
                 planWithinDays: document.getElementById('discountWithinDays').value === '' ? null : Number(document.getElementById('discountWithinDays').value),
+                reservationWindow: document.getElementById('discountReservation').value,
                 totalLimit: document.getElementById('discountTotal').value === '' ? null : Number(document.getElementById('discountTotal').value),
             };
             if (!payload.partnerId || !payload.name) {

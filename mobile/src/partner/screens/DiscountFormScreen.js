@@ -80,6 +80,9 @@ export function buildDiscountPayload(form) {
     body.totalLimit = null;
   }
 
+  // Prazo da reserva do "Resgatar" (só faz diferença com total disponível)
+  body.reservationWindow = RESERVATION_OPTIONS.some(o => o.id === form.reservationWindow) ? form.reservationWindow : '2h';
+
   // Quem pode usar: todos os associados ou só quem tem os planos escolhidos
   const plans = Array.isArray(form.eligiblePlans) ? form.eligiblePlans : [];
   body.eligiblePlanMonths = plans.length ? [...plans].sort((a, b) => a - b) : null;
@@ -145,6 +148,13 @@ function KindCard({k, active, onPress}) {
   );
 }
 
+export const RESERVATION_OPTIONS = [
+  {id: '1h', label: '1 hora'},
+  {id: '2h', label: '2 horas'},
+  {id: '4h', label: '4 horas'},
+  {id: 'day', label: 'Até o fim do dia'},
+];
+
 const DEFAULT_PLANS = [
   {months: 1, name: 'Mensal'},
   {months: 3, name: 'Trimestral'},
@@ -197,6 +207,7 @@ export default function DiscountFormScreen({route, navigation}) {
     totalLimit: existing?.totalLimit ? String(existing.totalLimit) : '',
     eligiblePlans: Array.isArray(existing?.eligiblePlanMonths) ? existing.eligiblePlanMonths : [],
     planWithinDays: existing?.planWithinDays ? String(existing.planWithinDays) : '',
+    reservationWindow: existing?.reservationWindow || '2h',
   });
   const planOptions = (route?.params?.plans?.length ? route.params.plans : DEFAULT_PLANS).filter(
     (p, i, all) => p.months > 0 && all.findIndex(q => q.months === p.months) === i,
@@ -401,6 +412,25 @@ export default function DiscountFormScreen({route, navigation}) {
             testID="limite-total"
           />
         </View>
+        {String(form.totalLimit || '').trim() ? (
+          <>
+            <Text style={[ui.label, {marginTop: 4, marginBottom: 4}]}>Quando o associado aperta "Resgatar", segurar por</Text>
+            <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 6}}>
+              {RESERVATION_OPTIONS.map(o => (
+                <PlanChip
+                  key={o.id}
+                  label={o.label}
+                  active={form.reservationWindow === o.id}
+                  onPress={() => set({reservationWindow: o.id})}
+                  testID={`reserva-${o.id}`}
+                />
+              ))}
+            </View>
+            <Text style={[ui.muted, {fontSize: 12, marginBottom: 12}]}>
+              A unidade fica separada para ele nesse prazo. Se não vier, volta para o estoque sozinha.
+            </Text>
+          </>
+        ) : null}
         <Text style={[ui.label, {marginTop: 4, marginBottom: 8}]}>Quem pode usar</Text>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 6}}>
           <PlanChip

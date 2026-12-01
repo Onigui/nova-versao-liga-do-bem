@@ -39,7 +39,8 @@ import { approveDonationFromPayment } from './lib/donations';
 import { sendEmail, isEmailDeliveryConfigured } from './lib/email';
 import { createAccessCode, verifyAccessCode, issueManualAccessCode, accessCodeMessage, ensureAccessCodeSchema } from './lib/accessCode';
 import { handlePartnerPortal, ensurePartnerPortalSchema, listCurrentDiscounts, createPartnerAccess, formatDiscount, saveDiscount } from './lib/partnerPortal';
-import { annotateWithUsage } from './lib/promoLimits';
+import { annotateWithUsage, PromoLimitError } from './lib/promoLimits';
+import { reservePromo, cancelReservation, runReservationCron } from './lib/promoReservations';
 import { backfillPartnerCoords, refreshPartnerCoords } from './lib/geocode';
 import { describePromo } from './lib/promo';
 import { dispatchDuePushCampaigns } from './lib/partnerPush';
@@ -713,6 +714,40 @@ async function handleRequest(req: any, res: any) {
     if (isAccountPath(path)) {
       const handled = await handleAccount({ req, res, path, method, body, db: getPrisma(), authUser: () => decodeAuthUser(req) });
       if (handled) return;
+    }
+
+    // "Resgatar" promoção = reserva com prazo de uma unidade (só promoções com estoque)
+    const reserveMatch = path.match(/^\/api\/promos\/([^/]+)\/reserve$/);
+    if ((reserveMatch && (method === 'POST' || method === 'DELETE')) || path === '/api/cron/promo-reservations') {
+      const db = getPrisma();
+      if (!db) return res.status(503).json({ error: 'Database not configured' });
+      try {
+        await ensurePartnerPortalSchema(db);
+        if (path === '/api/cron/promo-reservations') {
+          return res.status(200).json(await runReservationCron(db));
+        }
+        let userId: string;
+        try {
+          userId = decodeAuthUser(req).userId;
+        } catch {
+          return res.status(401).json({ error: 'Entre na sua conta para resgatar' });
+        }
+        const discountId = reserveMatch![1];
+        let result: any = null;
+        if (method === 'POST') result = await reservePromo(db, userId, discountId);
+        else await cancelReservation(db, userId, discountId);
+        const rows: any[] = await db.$queryRawUnsafe(`SELECT * FROM partner_discounts WHERE id = $1`, discountId);
+        const [discount] = rows[0] ? await annotateWithUsage(db, [{ ...formatDiscount(rows[0]), partnerId: rows[0].partnerId }], userId) : [null];
+        return res.status(method === 'POST' && !result?.existing ? 201 : 200).json({
+          message: method === 'POST' ? 'Reservado para você' : 'Reserva cancelada',
+          reservation: result?.reservation || null,
+          discount,
+        });
+      } catch (e: any) {
+        if (e instanceof PromoLimitError) return res.status(409).json({ error: e.message, code: e.code, discountId: e.discountId || null });
+        console.error('❌ Reserva de promoção:', e);
+        return res.status(500).json({ error: 'Não foi possível reservar agora' });
+      }
     }
 
     // Vaquinhas: campanhas de arrecadação da ONG (ex.: cirurgia de um animal)
@@ -2512,7 +2547,7 @@ async function handleRequest(req: any, res: any) {
         }
         const [discountsRes, ratingsRes] = await Promise.allSettled([
           // Esgotadas somem da vitrine do associado
-          listCurrentDiscounts(db, ids, { hideSoldOut: true }).then((list) => annotateWithUsage(db, list, viewerId)),
+          listCurrentDiscounts(db, ids, { hideSoldOut: true, viewerId }).then((list) => annotateWithUsage(db, list, viewerId)),
           partnerRatings(db, ids),
         ]);
         let discountsByPartner: Record<string, any[]> = {};

@@ -8,6 +8,7 @@ import {
   Linking,
   Image,
   Dimensions,
+  Alert,
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from 'react-native-vector-icons/Ionicons';
@@ -56,6 +57,29 @@ export default function PartnerDetailScreen({route, navigation, partner: partner
       alive = false;
     };
   }, [partnerId, preview]);
+
+  // Promoções com o estado do associado (reserva feita pelo "Resgatar")
+  const [promoOverrides, setPromoOverrides] = useState({});
+  const [busyPromo, setBusyPromo] = useState(null);
+  const reserveAction = async (d, cancel = false) => {
+    setBusyPromo(d.id);
+    try {
+      const r = await memberApi()(cancel ? 'DELETE' : 'POST', `/promos/${d.id}/reserve`);
+      if (r?.discount) setPromoOverrides(o => ({...o, [d.id]: r.discount}));
+      if (!cancel && r?.reservation?.expiresAt) {
+        const until = new Date(r.reservation.expiresAt).toLocaleTimeString('pt-BR', {
+          timeZone: 'America/Sao_Paulo',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        Alert.alert('Reservado!', `Guardamos "${d.name}" para você até ${until}. Mostre a carteirinha no caixa.`);
+      }
+    } catch (e) {
+      Alert.alert(cancel ? 'Não foi possível cancelar' : 'Não foi possível resgatar', e?.message || 'Tente de novo.');
+    } finally {
+      setBusyPromo(null);
+    }
+  };
 
   const partnerData = partner || {
     id: '1',
@@ -166,7 +190,18 @@ export default function PartnerDetailScreen({route, navigation, partner: partner
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Promoções para membros</Text>
               {partnerData.discounts.map(d => (
-                <PromoCard key={d.id} discount={d} />
+                <PromoCard
+                  key={d.id}
+                  discount={promoOverrides[d.id] || d}
+                  {...(preview
+                    ? {}
+                    : {
+                        onReserve: x => reserveAction(x),
+                        onCancel: x => reserveAction(x, true),
+                        onUseCard: () => navigation?.navigate?.('Cartão'),
+                        busy: busyPromo === d.id,
+                      })}
+                />
               ))}
               <Text style={styles.promoHint}>
                 Mostre o QR da sua carteirinha no caixa para usar.

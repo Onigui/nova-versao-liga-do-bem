@@ -60,7 +60,7 @@ describe('helpers', () => {
 
   test('promoção: monta o corpo e valida', () => {
     const base = {name: 'Banho', description: '', type: 'percent', value: '10', validFrom: '', validUntil: '', isActive: true};
-    expect(buildDiscountPayload(base).body).toEqual({name: 'Banho', description: null, isActive: true, kind: 'PERCENT', validUntil: null, percentage: 10, perMemberLimit: 1, totalLimit: null, eligiblePlanMonths: null, planWithinDays: null});
+    expect(buildDiscountPayload(base).body).toEqual({name: 'Banho', description: null, isActive: true, kind: 'PERCENT', validUntil: null, percentage: 10, perMemberLimit: 1, totalLimit: null, eligiblePlanMonths: null, planWithinDays: null, reservationWindow: '2h'});
     expect(buildDiscountPayload({...base, type: 'fixed', value: '15,50'}).body.fixedAmount).toBe(15.5);
     expect(buildDiscountPayload({...base, value: '150'}).error).toMatch(/100%/);
     expect(buildDiscountPayload({...base, name: ' '}).error).toMatch(/nome/);

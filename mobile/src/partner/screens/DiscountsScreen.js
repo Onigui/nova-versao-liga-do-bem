@@ -23,6 +23,8 @@ export default function DiscountsScreen({navigation}) {
   const [items, setItems] = useState(null);
   // Planos da ONG (para "exclusiva para o plano Anual")
   const [plans, setPlans] = useState(null);
+  // Associados que apertaram "Resgatar" e estão a caminho
+  const [reservations, setReservations] = useState([]);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -31,6 +33,9 @@ export default function DiscountsScreen({navigation}) {
       const r = await api('GET', '/partner/discounts');
       setItems(r.discounts);
       if (Array.isArray(r.plans) && r.plans.length) setPlans(r.plans);
+      api('GET', '/partner/reservations')
+        .then(x => setReservations(x?.reservations || []))
+        .catch(() => {});
       setError('');
     } catch (e) {
       setError(e.message);
@@ -84,6 +89,28 @@ export default function DiscountsScreen({navigation}) {
           ) : null}
           {error ? (
             <Text style={[ui.error, {marginBottom: 10}]}>{error}</Text>
+          ) : null}
+          {reservations.length ? (
+            <View
+              testID="reservas-ativas"
+              style={{backgroundColor: COLORS.okSoft, borderRadius: 12, padding: 12, marginBottom: 14}}>
+              <Text style={{fontWeight: '800', color: COLORS.ok, marginBottom: 6}}>
+                Reservas ativas ({reservations.length}): associados a caminho
+              </Text>
+              {reservations.slice(0, 20).map(r => (
+                <Text key={r.id} style={{color: COLORS.text, fontSize: 13, marginBottom: 2}}>
+                  {r.memberName} · {r.promoName} · até{' '}
+                  {new Date(r.expiresAt).toLocaleTimeString('pt-BR', {
+                    timeZone: 'America/Sao_Paulo',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </Text>
+              ))}
+              <Text style={[ui.muted, {fontSize: 12, marginTop: 4}]}>
+                A unidade fica separada até o horário. Se a pessoa não vier, volta para o estoque sozinha.
+              </Text>
+            </View>
           ) : null}
         </View>
       }
