@@ -33,7 +33,7 @@ export default function DiscountsScreen({navigation}) {
       const r = await api('GET', '/partner/discounts');
       setItems(r.discounts);
       if (Array.isArray(r.plans) && r.plans.length) setPlans(r.plans);
-      api('GET', '/partner/reservations')
+      api('GET', '/partner/promo-reservations')
         .then(x => setReservations(x?.reservations || []))
         .catch(() => {});
       setError('');
@@ -95,7 +95,7 @@ export default function DiscountsScreen({navigation}) {
               testID="reservas-ativas"
               style={{backgroundColor: COLORS.okSoft, borderRadius: 12, padding: 12, marginBottom: 14}}>
               <Text style={{fontWeight: '800', color: COLORS.ok, marginBottom: 6}}>
-                Reservas ativas ({reservations.length}): associados a caminho
+                Resgates reservados ({reservations.length}): associados a caminho
               </Text>
               {reservations.slice(0, 20).map(r => (
                 <Text key={r.id} style={{color: COLORS.text, fontSize: 13, marginBottom: 2}}>
