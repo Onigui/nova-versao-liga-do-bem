@@ -29,6 +29,9 @@ export default function ValidationResultScreen({route, navigation}) {
       .then(r => {
         if (!alive) return;
         setState({loading: false, result: r});
+        // Quem apertou "Resgatar" no app já chega com a promoção marcada
+        const reserved = (r?.discounts || []).filter(d => d.myReservation && d.available !== false);
+        if (reserved.length) setPicked(Object.fromEntries(reserved.map(d => [d.id, 1])));
         Vibration.vibrate(r.valid ? 80 : [0, 120, 80, 120]);
         refresh();
       })
@@ -297,6 +300,11 @@ function PromoPick({d, qty, onChange}) {
         />
         <View style={{flex: 1}}>
           <Text style={{fontWeight: '700', color: blocked ? '#64748B' : COLORS.text}}>{d.name}</Text>
+          {d.myReservation ? (
+            <Text style={{color: COLORS.ok, fontWeight: '800', fontSize: 12}} testID={`reservada-${d.id}`}>
+              Reservada por este associado até {formatTimeBR(d.myReservation.expiresAt)}
+            </Text>
+          ) : null}
           <Text style={{color: blocked ? '#94A3B8' : COLORS.primary, fontWeight: '700', fontSize: 13}}>
             {d.label}
           </Text>
@@ -333,4 +341,8 @@ function PromoPick({d, qty, onChange}) {
       </View>
     </Pressable>
   );
+}
+
+function formatTimeBR(v) {
+  return new Date(v).toLocaleTimeString('pt-BR', {timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit'});
 }

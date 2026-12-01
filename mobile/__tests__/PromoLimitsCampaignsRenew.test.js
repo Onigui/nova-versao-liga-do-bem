@@ -169,6 +169,62 @@ describe('promoção com limite', () => {
     expect(textOf(t.root)).not.toContain('Você já usou');
   });
 
+  test('Resgatar: botão reserva; reservado mostra horário e cancelar; sem estoque limitado vira "Quero usar"', async () => {
+    const onReserve = jest.fn();
+    const onCancel = jest.fn();
+    const onUseCard = jest.fn();
+    const props = {onReserve, onCancel, onUseCard};
+    const base2 = {id: 'g', name: 'Lanche', kind: 'OTHER', benefitText: 'Lanche grátis', totalLimit: 50, remainingTotal: 12, reservedCount: 3, limitLabel: '1 por associado', available: true};
+    const a = renderer.create(<PromoCard discount={{...base2, canReserve: true, reservationLabel: '2 horas'}} {...props} />);
+    expect(textOf(a.root)).toContain('restam 12 · 3 reservados');
+    expect(textOf(a.root)).toContain('fica reservado por 2 horas');
+    await press(a.root, 'promo-resgatar');
+    expect(onReserve).toHaveBeenCalledWith(expect.objectContaining({id: 'g'}));
+
+    const b = renderer.create(<PromoCard discount={{...base2, canReserve: false, myReservation: {id: 'r', expiresAt: '2026-12-01T19:30:00Z'}}} {...props} />);
+    expect(textOf(b.root)).toContain('Reservado para você até 16:30');
+    await press(b.root, 'promo-cancelar');
+    expect(onCancel).toHaveBeenCalled();
+    await press(b.root, 'promo-abrir-cartao');
+    expect(onUseCard).toHaveBeenCalled();
+
+    const c = renderer.create(<PromoCard discount={{...base2, totalLimit: null, remainingTotal: null, reservedCount: 0, canReserve: false}} {...props} />);
+    expect(c.root.findAll(n => n.props.testID === 'promo-resgatar').length).toBe(0);
+    await press(c.root, 'promo-quero-usar');
+    expect(onUseCard).toHaveBeenCalledTimes(2);
+
+    // vitrine sem login (sem ações): nenhum botão
+    const d = renderer.create(<PromoCard discount={base2} />);
+    expect(d.root.findAll(n => n.props.testID === 'promo-resgatar' || n.props.testID === 'promo-quero-usar').length).toBe(0);
+  });
+
+  test('balcão: promoção reservada pelo associado já vem marcada', async () => {
+    mockCtx.api.mockImplementation(async (method, path) =>
+      path === '/partner/validate'
+        ? {
+            valid: true,
+            validationId: 'v7',
+            member: {name: 'Ana'},
+            discounts: [{id: 'res', name: 'Lanche', label: 'Brinde', available: true, remainingForMember: 1, myReservation: {id: 'r1', expiresAt: '2026-12-01T19:30:00Z'}}],
+          }
+        : {message: 'ok'},
+    );
+    let tree;
+    await act(async () => {
+      tree = renderer.create(<ValidationResultScreen route={{params: {code: 'x'}}} navigation={nav} />);
+    });
+    await flush();
+    expect(textOf(tree.root)).toContain('Reservada por este associado até 16:30');
+    await press(tree.root, 'registrar');
+    await flush();
+    expect(mockCtx.api).toHaveBeenLastCalledWith('PATCH', '/partner/validations/v7', expect.objectContaining({items: [{discountId: 'res', quantity: 1}]}));
+  });
+
+  test('formulário: prazo da reserva', () => {
+    expect(buildDiscountPayload({...base, totalLimit: '50', reservationWindow: 'day'}).body.reservationWindow).toBe('day');
+    expect(buildDiscountPayload({...base, reservationWindow: 'xx'}).body.reservationWindow).toBe('2h');
+  });
+
   test('app do associado: "Você já usou" e limite no cartão da promoção', () => {
     const used = renderer.create(
       <PromoCard discount={{id: 'a', name: 'Lanche', kind: 'OTHER', benefitText: 'Lanche grátis', limitLabel: '1 por associado', available: false, lastUsedAt: '2026-11-02T15:00:00Z'}} />,

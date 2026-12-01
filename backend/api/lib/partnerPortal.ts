@@ -32,6 +32,13 @@ import {
   registerUses,
   totalLimitOf,
 } from './promoLimits';
+import {
+  RESERVATION_SCHEMA_SQL,
+  RESERVATION_WINDOWS,
+  normalizeReservationWindow,
+  partnerActiveReservations,
+  reservationWindowOf,
+} from './promoReservations';
 
 type Ctx = {
   req: any;
@@ -92,6 +99,7 @@ export async function ensurePartnerPortalSchema(db: any, force = false) {
     ...PROMO_SCHEMA_SQL,
     `ALTER TABLE partners ADD COLUMN IF NOT EXISTS "geocodeTriedAt" TIMESTAMP(3)`,
     ...PROMO_LIMIT_SCHEMA_SQL,
+    ...RESERVATION_SCHEMA_SQL,
   ];
   const fp = schemaFingerprint(statements);
   if (force || !(await schemaApplied(db, 'partnerPortal', fp))) {
@@ -206,6 +214,9 @@ export function formatDiscount(d: any) {
     eligiblePlanMonths: eligiblePlansOf(d),
     planWithinDays: Number(d.planWithinDays) > 0 ? Number(d.planWithinDays) : null,
     eligibilityLabel: eligibilityLabel(d),
+    /** Prazo da reserva quando o associado aperta "Resgatar" (1h, 2h, 4h ou até o fim do dia). */
+    reservationWindow: reservationWindowOf(d),
+    reservationLabel: RESERVATION_WINDOWS[reservationWindowOf(d)].label,
     /** Selo do cartão no app do membro: "20% OFF", "R$ 10 OFF", "Por R$ 69,90", "Leve 3, pague 2". */
     badge: p.badge,
     /** Linha principal: "20% de desconto", "De R$ 89,90 por R$ 69,90"… */
@@ -234,11 +245,13 @@ export async function saveDiscount(db: any, partnerId: string, current: any | nu
   let totalLimit: number | null;
   let eligiblePlans: number[] | null;
   let planWithinDays: number | null;
+  let reservationWindow: string;
   try {
     perMemberLimit = normalizePerMemberLimit(body.perMemberLimit, current?.perMemberLimit);
     totalLimit = normalizeTotalLimit(body.totalLimit, current?.totalLimit);
     eligiblePlans = normalizeEligiblePlans(body.eligiblePlanMonths, current?.eligiblePlanMonths);
     planWithinDays = eligiblePlans ? normalizePlanWithinDays(body.planWithinDays, current?.planWithinDays) : null;
+    reservationWindow = normalizeReservationWindow(body.reservationWindow, current?.reservationWindow);
   } catch (e: any) {
     throw new HttpError(400, e.message);
   }
@@ -317,12 +330,12 @@ export async function saveDiscount(db: any, partnerId: string, current: any | nu
       `INSERT INTO partner_discounts
          (id, "partnerId", name, description, percentage, "fixedAmount", "isActive", "validFrom", "validUntil",
           kind, "promoPrice", "originalPrice", "benefitText", "perMemberLimit", "totalLimit",
-          "eligiblePlanMonths", "planWithinDays", "createdAt", "updatedAt")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::int[], $17, NOW(), NOW())`,
+          "eligiblePlanMonths", "planWithinDays", "reservationWindow", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::int[], $17, $18, NOW(), NOW())`,
       id, partnerId, merged.name, merged.description, merged.percentage, merged.fixedAmount,
       merged.isActive, merged.validFrom, merged.validUntil,
       merged.kind, merged.promoPrice, merged.originalPrice, merged.benefitText, perMemberLimit, totalLimit,
-      eligiblePlans, planWithinDays,
+      eligiblePlans, planWithinDays, reservationWindow,
     );
     const rows: any[] = await db.$queryRawUnsafe(`SELECT * FROM partner_discounts WHERE id = $1`, id);
     return { created: true, discount: formatDiscount(rows[0]) };
@@ -332,12 +345,12 @@ export async function saveDiscount(db: any, partnerId: string, current: any | nu
               "isActive" = $5, "validFrom" = $6, "validUntil" = $7,
               kind = $10, "promoPrice" = $11, "originalPrice" = $12, "benefitText" = $13,
               "perMemberLimit" = $14, "totalLimit" = $15, "eligiblePlanMonths" = $16::int[], "planWithinDays" = $17,
-              "updatedAt" = NOW()
+              "reservationWindow" = $18, "updatedAt" = NOW()
         WHERE id = $8 AND "partnerId" = $9`,
       merged.name, merged.description, merged.percentage, merged.fixedAmount,
       merged.isActive, merged.validFrom, merged.validUntil, current.id, partnerId,
       merged.kind, merged.promoPrice, merged.originalPrice, merged.benefitText, perMemberLimit, totalLimit,
-      eligiblePlans, planWithinDays,
+      eligiblePlans, planWithinDays, reservationWindow,
     );
     const rows: any[] = await db.$queryRawUnsafe(`SELECT * FROM partner_discounts WHERE id = $1`, current.id);
     return { created: false, discount: formatDiscount(rows[0]) };
@@ -349,7 +362,7 @@ export async function saveDiscount(db: any, partnerId: string, current: any | nu
  * todas as unidades do "total disponível" some sozinha: ninguém vai até a loja à toa e a loja
  * não pode dizer que acabou antes da hora (o app mostra quantas restam).
  */
-export async function listCurrentDiscounts(db: any, partnerIds?: string[], opts: { hideSoldOut?: boolean } = {}) {
+export async function listCurrentDiscounts(db: any, partnerIds?: string[], opts: { hideSoldOut?: boolean; viewerId?: string | null } = {}) {
   const params: any[] = [];
   let where = `"isActive" = true AND "archivedAt" IS NULL AND "validFrom" <= NOW()
                AND ("validUntil" IS NULL OR "validUntil" >= NOW())`;
@@ -358,8 +371,17 @@ export async function listCurrentDiscounts(db: any, partnerIds?: string[], opts:
     params.push(partnerIds);
     where += ` AND "partnerId" = ANY($1::text[])`;
   }
+  // Esgotada = usadas + reservadas chegaram ao total. Quem tem reserva continua vendo a promoção.
+  if (opts.hideSoldOut) params.push(opts.viewerId || null);
+  const viewerIdx = params.length;
   const soldOut = opts.hideSoldOut
-    ? ` AND ("totalLimit" IS NULL OR "totalLimit" > (SELECT COALESCE(SUM(u.quantity), 0) FROM partner_discount_uses u WHERE u."discountId" = partner_discounts.id))`
+    ? ` AND ("totalLimit" IS NULL
+         OR "totalLimit" > (SELECT COALESCE(SUM(u.quantity), 0) FROM partner_discount_uses u WHERE u."discountId" = partner_discounts.id)
+                         + (SELECT COUNT(*) FROM partner_discount_reservations r
+                             WHERE r."discountId" = partner_discounts.id AND r.status = 'ACTIVE' AND r."expiresAt" > NOW())
+         OR EXISTS (SELECT 1 FROM partner_discount_reservations r
+                     WHERE r."discountId" = partner_discounts.id AND r."userId" = $${viewerIdx}
+                       AND r.status = 'ACTIVE' AND r."expiresAt" > NOW()))`
     : '';
   const rows: any[] = await db.$queryRawUnsafe(
     `SELECT * FROM partner_discounts WHERE ${where}${soldOut} ORDER BY "createdAt" DESC`,
@@ -843,6 +865,13 @@ export async function handlePartnerPortal(ctx: Ctx): Promise<boolean> {
       await db.$executeRawUnsafe(`DELETE FROM partner_logos WHERE "partnerId" = $1`, acc.partnerId);
       await db.$executeRawUnsafe(`UPDATE partners SET logo = NULL, "updatedAt" = NOW() WHERE id = $1`, acc.partnerId);
       res.status(200).json({ message: 'Logo removido', partner: await loadPartner(db, acc.partnerId) });
+      return true;
+    }
+
+    // Reservas ativas: associados que apertaram "Resgatar" e estão a caminho
+    if (path === '/api/partner/promo-reservations' && method === 'GET') {
+      const reservations = await partnerActiveReservations(db, acc.partnerId);
+      res.status(200).json({ reservations });
       return true;
     }
 

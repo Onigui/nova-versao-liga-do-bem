@@ -133,18 +133,23 @@ export async function annotateWithUsage<T extends { id: string; perMemberLimit?:
   const ids = discounts.map((d) => d.id);
   const withTotal = discounts.filter((d) => totalLimitOf(d) != null).map((d) => d.id);
   const needsPlan = !!userId && discounts.some((d) => eligiblePlansOf(d));
-  const [mine, totals, purchases] = await Promise.all([
+  const [mine, totals, purchases, reservedAll, myRes] = await Promise.all([
     userId ? memberUsage(db, userId, ids) : Promise.resolve({} as Record<string, Usage>),
     totalUsage(db, withTotal),
     needsPlan ? memberPlanPurchases(db, userId!) : Promise.resolve([] as PlanPurchase[]),
+    activeReservationCounts(db, withTotal).catch(() => ({} as Record<string, number>)),
+    userId ? memberActiveReservations(db, userId, withTotal).catch(() => ({} as Record<string, any>)) : Promise.resolve({} as Record<string, any>),
   ]);
   return discounts.map((d) => {
     const per = perMemberLimitOf(d);
     const total = totalLimitOf(d);
     const used = mine[d.id]?.used || 0;
-    const remainingTotal = total != null ? Math.max(0, total - (totals[d.id] || 0)) : null;
+    const reservedCount = total != null ? reservedAll[d.id] || 0 : 0;
+    const mineReserved = myRes[d.id] || null;
+    // Unidades livres = total − usadas − reservadas (a reserva de quem está olhando é dele: não esgota para ele)
+    const remainingTotal = total != null ? Math.max(0, total - (totals[d.id] || 0) - reservedCount) : null;
     const remainingForMember = Math.max(0, per - used);
-    const soldOut = remainingTotal === 0;
+    const soldOut = remainingTotal === 0 && !mineReserved;
     const exhausted = !!userId && remainingForMember === 0;
     const notEligible = !!userId && !planEligible(d, purchases);
     return {
@@ -156,6 +161,7 @@ export async function annotateWithUsage<T extends { id: string; perMemberLimit?:
       planWithinDays: Number((d as any).planWithinDays) > 0 ? Number((d as any).planWithinDays) : null,
       eligibilityLabel: eligibilityLabel(d),
       remainingTotal,
+      reservedCount,
       soldOut,
       ...(userId
         ? {
@@ -165,6 +171,9 @@ export async function annotateWithUsage<T extends { id: string; perMemberLimit?:
             eligible: !notEligible,
             available: !soldOut && !exhausted && !notEligible,
             unavailableReason: soldOut ? 'SOLD_OUT' : notEligible ? 'PLAN_REQUIRED' : exhausted ? 'MEMBER_LIMIT' : null,
+            // "Resgatar" = reservar uma unidade (só promoção com estoque)
+            myReservation: mineReserved ? { id: mineReserved.id, expiresAt: mineReserved.expiresAt } : null,
+            canReserve: total != null && !mineReserved && !soldOut && !exhausted && !notEligible,
           }
         : {}),
     };
@@ -234,6 +243,8 @@ export async function registerUses(
     const mine = await memberUsage(tx, userId, ids, validationId);
     const purchases = discounts.some((d) => eligiblePlansOf(d)) ? await memberPlanPurchases(tx, userId) : [];
     const totals = await totalUsage(tx, withTotal.map((d) => d.id), validationId);
+    // unidades reservadas por OUTROS associados não podem ser entregues a este
+    const othersReserved = await activeReservationCounts(tx, withTotal.map((d) => d.id), userId).catch(() => ({} as Record<string, number>));
     const now = Date.now();
     for (const it of items) {
       const d = byId.get(it.discountId);
@@ -259,10 +270,15 @@ export async function registerUses(
       }
       const total = totalLimitOf(d);
       if (total != null) {
-        const leftTotal = total - (totals[d.id] || 0);
+        const reservedByOthers = othersReserved[d.id] || 0;
+        const leftTotal = total - (totals[d.id] || 0) - reservedByOthers;
         if (it.quantity > leftTotal) {
           throw new PromoLimitError(
-            leftTotal <= 0 ? `"${d.name}" esgotou.` : `Restam só ${leftTotal} de "${d.name}".`,
+            leftTotal <= 0
+              ? reservedByOthers > 0 && total - (totals[d.id] || 0) > 0
+                ? `As unidades que restam de "${d.name}" estão reservadas por outros associados.`
+                : `"${d.name}" esgotou.`
+              : `Restam só ${leftTotal} de "${d.name}".`,
             'SOLD_OUT',
             d.id,
           );
@@ -284,6 +300,8 @@ export async function registerUses(
         opts.registeredById || null,
       );
     }
+    // quem tinha reservado: a reserva vira uso confirmado
+    await confirmReservations(tx, userId, items.map((i) => i.discountId), validationId).catch(() => 0);
     return { items };
   });
 }
@@ -389,3 +407,47 @@ export function planEligible(d: any, purchases: PlanPurchase[], now = Date.now()
       (within == null || p.paidAt.getTime() >= now - within * 86400000),
   );
 }
+
+// ---------------------------------------------------------------- reservas (o resto em promoReservations.ts)
+
+/** Reservas ativas por promoção (opcionalmente sem as de um associado). */
+export async function activeReservationCounts(db: any, discountIds: string[], exceptUserId?: string | null) {
+  const out: Record<string, number> = {};
+  if (!discountIds.length) return out;
+  const rows: any[] = await db.$queryRawUnsafe(
+    `SELECT "discountId", COUNT(*)::int AS n FROM partner_discount_reservations
+      WHERE "discountId" = ANY($1::text[]) AND status = 'ACTIVE' AND "expiresAt" > NOW()
+        AND ($2::text IS NULL OR "userId" <> $2)
+      GROUP BY "discountId"`,
+    discountIds,
+    exceptUserId || null,
+  );
+  for (const r of rows) out[r.discountId] = Number(r.n) || 0;
+  return out;
+}
+
+export async function memberActiveReservations(db: any, userId: string, discountIds: string[]) {
+  const out: Record<string, { id: string; expiresAt: Date }> = {};
+  if (!userId || !discountIds.length) return out;
+  const rows: any[] = await db.$queryRawUnsafe(
+    `SELECT id, "discountId", "expiresAt" FROM partner_discount_reservations
+      WHERE "userId" = $1 AND "discountId" = ANY($2::text[]) AND status = 'ACTIVE' AND "expiresAt" > NOW()`,
+    userId,
+    discountIds,
+  );
+  for (const r of rows) out[r.discountId] = { id: r.id, expiresAt: r.expiresAt };
+  return out;
+}
+
+/** No balcão: reservas do associado nas promoções registradas viram uso confirmado. */
+export async function confirmReservations(tx: any, userId: string, discountIds: string[], validationId: string) {
+  if (!discountIds.length) return 0;
+  return tx.$executeRawUnsafe(
+    `UPDATE partner_discount_reservations SET status = 'CONFIRMED', "closedAt" = NOW(), "validationId" = $3
+      WHERE "userId" = $1 AND "discountId" = ANY($2::text[]) AND status = 'ACTIVE' AND "expiresAt" > NOW()`,
+    userId,
+    discountIds,
+    validationId,
+  );
+}
+

@@ -362,6 +362,79 @@ async function main() {
   check('e o uso é registrado', okBia.status === 200, okBia);
 
 
+  // ------------------------------------------------------------ 6. "Resgatar" = reserva com prazo
+  console.log('\nResgatar (reserva com prazo)');
+  const T2 = { caio: tok({ userId: U.caio, email: `caio${n}@liga.test`, role: 'MEMBER', orgId: 'org_liga' }) };
+  const pr = await call(handler, 'POST', '/api/partner/discounts', {
+    token: T.owner, body: { name: 'Pastel brinde', kind: 'OTHER', benefitText: 'Pastel grátis', totalLimit: 2, reservationWindow: '1h' },
+  });
+  check('promoção com 2 unidades e reserva de 1 hora', pr.status === 201 && pr.body?.discount?.reservationWindow === '1h', pr.body);
+  const dr = pr.body.discount.id;
+  const rAna = await call(handler, 'POST', `/api/promos/${dr}/reserve`, { token: T.ana });
+  const mins = rAna.body?.reservation ? (new Date(rAna.body.reservation.expiresAt).getTime() - Date.now()) / 60000 : 0;
+  check('Ana resgata: reservado por ~1 hora', rAna.status === 201 && mins > 55 && mins <= 61 && rAna.body?.discount?.myReservation, rAna.body);
+  const rAna2 = await call(handler, 'POST', `/api/promos/${dr}/reserve`, { token: T.ana });
+  check('apertar de novo não cria outra reserva', rAna2.status === 200 && rAna2.body?.reservation?.id === rAna.body?.reservation?.id, rAna2.body);
+  const rCaio = await call(handler, 'POST', `/api/promos/${dr}/reserve`, { token: T2.caio });
+  check('Caio resgata a segunda unidade', rCaio.status === 201, rCaio.body);
+  const rBia = await call(handler, 'POST', `/api/promos/${dr}/reserve`, { token: T.bia });
+  check('Bia: todas reservadas → não dá para resgatar', rBia.status === 409 && rBia.body?.code === 'SOLD_OUT', rBia.body);
+  const anonR = await call(handler, 'GET', '/api/partners', { org: 'liga-do-bem' });
+  check('sem unidade livre, some da vitrine', !(anonR.body?.partners || []).flatMap((p: any) => p.discounts || []).some((d: any) => d.id === dr));
+  const anaR = await call(handler, 'GET', '/api/partners', { token: T.ana });
+  const anaD = (anaR.body?.partners || []).flatMap((p: any) => p.discounts || []).find((d: any) => d.id === dr);
+  check('…mas quem reservou continua vendo, com a reserva', !!anaD?.myReservation && anaD?.available === true, anaD);
+  const lst = await call(handler, 'GET', '/api/partner/promo-reservations', { token: T.owner });
+  const dbg: any[] = await runAsSystem(() => db.$queryRawUnsafe(`SELECT "partnerId", status, "expiresAt" > NOW() AS live, "orgId" FROM partner_discount_reservations WHERE "discountId" = $1`, dr));
+  check('loja vê as 2 reservas ativas', (lst.body?.reservations || []).filter((r: any) => r.discountId === dr).length === 2, { body: lst.body, partnerId, dbg });
+  const vbR = await call(handler, 'POST', '/api/partner/validate', { token: T.owner, body: { code: card(U.bia) } });
+  const tryB = await call(handler, 'PATCH', `/api/partner/validations/${vbR.body.validationId}`, { token: T.owner, body: { items: [{ discountId: dr }] } });
+  check('no balcão, a Bia (sem reserva) não leva unidade reservada de outros', tryB.status === 409 && tryB.body?.code === 'SOLD_OUT', tryB.body);
+  const vaR = await call(handler, 'POST', '/api/partner/validate', { token: T.owner, body: { code: card(U.ana) } });
+  check('no balcão, a reserva da Ana aparece', !!(vaR.body?.discounts || []).find((d: any) => d.id === dr)?.myReservation);
+  const okA = await call(handler, 'PATCH', `/api/partner/validations/${vaR.body.validationId}`, { token: T.owner, body: { items: [{ discountId: dr }] } });
+  check('loja confirma a Ana', okA.status === 200, okA.body);
+  const stA: any[] = await runAsSystem(() => db.$queryRawUnsafe(`SELECT status FROM partner_discount_reservations WHERE id = $1`, rAna.body.reservation.id));
+  check('reserva virou uso confirmado', stA[0]?.status === 'CONFIRMED', stA);
+  const cCaio = await call(handler, 'DELETE', `/api/promos/${dr}/reserve`, { token: T2.caio });
+  check('Caio cancela', cCaio.status === 200 && !cCaio.body?.discount?.myReservation, cCaio.body);
+  const rBia2 = await call(handler, 'POST', `/api/promos/${dr}/reserve`, { token: T.bia });
+  check('unidade do Caio volta: Bia consegue resgatar', rBia2.status === 201, rBia2.body);
+  await runAsSystem(() => db.$executeRawUnsafe(`UPDATE partner_discount_reservations SET "expiresAt" = NOW() - INTERVAL '1 minute' WHERE id = $1`, rBia2.body.reservation.id));
+  const cron = await call(handler, 'POST', '/api/cron/promo-reservations');
+  check('agendador vence a reserva da Bia', cron.status === 200 && (cron.body?.perOrg?.org_liga?.expired || 0) >= 1, cron.body);
+  const anonR2 = await call(handler, 'GET', '/api/partners', { org: 'liga-do-bem' });
+  const back = (anonR2.body?.partners || []).flatMap((p: any) => p.discounts || []).find((d: any) => d.id === dr);
+  check('…e a unidade volta para o estoque (restam 1)', back?.remainingTotal === 1 && back?.reservedCount === 0, back);
+  await runAsSystem(async () => {
+    for (let i = 0; i < 3; i++) {
+      await db.$executeRawUnsafe(
+        `INSERT INTO partner_discount_reservations (id, "discountId", "partnerId", "userId", status, "expiresAt", "createdAt", "orgId")
+         VALUES ($1, $2, $3, $4, 'EXPIRED', NOW() - ($5 || ' days')::interval, NOW() - ($5 || ' days')::interval - INTERVAL '1 hour', 'org_liga')`,
+        id(`noshow${i}`), dr, partnerId, U.caio, String(i + 1),
+      );
+    }
+  });
+  const blocked = await call(handler, 'POST', `/api/promos/${dr}/reserve`, { token: T2.caio });
+  check('3 reservas vencidas em 30 dias: Caio fica 7 dias sem reservar', blocked.status === 409 && blocked.body?.code === 'RESERVATION_BLOCKED', blocked.body);
+  const noNeed = await call(handler, 'POST', `/api/promos/${d1}/reserve`, { token: T.bia });
+  check('promoção sem quantidade limitada não precisa de reserva', noNeed.status === 409 && noNeed.body?.code === 'NO_RESERVATION_NEEDED', noNeed.body);
+  const p6 = await call(handler, 'POST', '/api/partner/discounts', { token: T.owner, body: { name: 'Sorvete', kind: 'OTHER', benefitText: 'Sorvete', totalLimit: 5, reservationWindow: '4h' } });
+  const r6 = await call(handler, 'POST', `/api/promos/${p6.body.discount.id}/reserve`, { token: T.bia });
+  await runAsSystem(() =>
+    db.$executeRawUnsafe(
+      `UPDATE partner_discount_reservations SET "createdAt" = NOW() - INTERVAL '3 hours', "expiresAt" = NOW() + INTERVAL '20 minutes' WHERE id = $1`,
+      r6.body?.reservation?.id,
+    ),
+  );
+  const cron2 = await call(handler, 'POST', '/api/cron/promo-reservations');
+  const inbox: any[] = await runAsSystem(() =>
+    db.$queryRawUnsafe(`SELECT title FROM notifications WHERE "userId" = $1 AND title = 'Sua reserva está acabando'`, U.bia),
+  );
+  check('faltando ~30 min, a Bia recebe o aviso (uma vez)', (cron2.body?.perOrg?.org_liga?.reminded || 0) >= 1 && inbox.length === 1, { cron2: cron2.body, inbox });
+  const cron3 = await call(handler, 'POST', '/api/cron/promo-reservations');
+  check('não avisa de novo', (cron3.body?.perOrg?.org_liga?.reminded || 0) === 0, cron3.body);
+
   await db.$disconnect();
   console.log(`\n${passed} ok, ${failures.length} falha(s)`);
   if (failures.length) {

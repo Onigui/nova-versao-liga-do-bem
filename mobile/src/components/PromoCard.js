@@ -5,7 +5,7 @@
  *   Outro benefício     → o texto ("Leve 3, pague 2")
  */
 import React from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import {describePromo} from '../utils/promo';
 import {F} from '../theme/home';
@@ -17,7 +17,13 @@ const ICON = {
   OTHER: 'gift',
 };
 
-export default function PromoCard({discount: d, accent = '#7C3AED', soft = '#F5F3FF'}) {
+const hhmm = v => new Date(v).toLocaleTimeString('pt-BR', {timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit'});
+
+/**
+ * Ações do associado (só quando vem `onReserve`): "Resgatar" reserva uma unidade por um prazo;
+ * reservado mostra até quando e "Cancelar"; sem estoque limitado, "Quero usar" abre a carteirinha.
+ */
+export default function PromoCard({discount: d, accent = '#7C3AED', soft = '#F5F3FF', onReserve, onCancel, onUseCard, busy = false}) {
   const p = describePromo(d);
   // Vem do servidor quando o associado está logado: promoção já aproveitada ou esgotada
   const used =
@@ -55,6 +61,7 @@ export default function PromoCard({discount: d, accent = '#7C3AED', soft = '#F5F
           <Text style={styles.until} testID="promo-limite">
             {d.limitLabel}
             {d.remainingTotal != null && d.remainingTotal > 0 ? ` · restam ${d.remainingTotal}` : ''}
+            {d.reservedCount > 0 ? ` · ${d.reservedCount} reservad${d.reservedCount === 1 ? 'o' : 'os'}` : ''}
           </Text>
         ) : null}
         {d?.eligibilityLabel ? (
@@ -80,6 +87,41 @@ export default function PromoCard({discount: d, accent = '#7C3AED', soft = '#F5F
           </View>
         ) : d?.usedByMember > 0 && d?.remainingForMember > 0 ? (
           <Text style={styles.until}>Você ainda pode usar {d.remainingForMember}</Text>
+        ) : null}
+
+        {onReserve && d?.myReservation ? (
+          <View style={styles.reserved} testID="promo-reservada">
+            <Text style={styles.reservedTitle}>Reservado para você até {hhmm(d.myReservation.expiresAt)}</Text>
+            <Text style={styles.reservedHint}>Mostre a carteirinha no caixa. Depois desse horário a unidade volta para o estoque.</Text>
+            <View style={{flexDirection: 'row', gap: 8, marginTop: 6}}>
+              {onUseCard ? (
+                <Pressable style={[styles.btn, {backgroundColor: accent}]} onPress={onUseCard} testID="promo-abrir-cartao">
+                  <Text style={styles.btnText}>Abrir carteirinha</Text>
+                </Pressable>
+              ) : null}
+              <Pressable style={[styles.btn, styles.btnGhost]} onPress={() => onCancel?.(d)} disabled={busy} testID="promo-cancelar">
+                <Text style={[styles.btnText, {color: '#6B7280'}]}>Cancelar reserva</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : onReserve && d?.canReserve ? (
+          <Pressable
+            style={[styles.btn, {backgroundColor: accent, alignSelf: 'flex-start', marginTop: 8}]}
+            onPress={() => onReserve(d)}
+            disabled={busy}
+            testID="promo-resgatar">
+            {busy ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.btnText}>Resgatar</Text>}
+          </Pressable>
+        ) : onUseCard && d?.available && d?.totalLimit == null ? (
+          <Pressable
+            style={[styles.btn, styles.btnGhost, {alignSelf: 'flex-start', marginTop: 8, borderColor: accent}]}
+            onPress={onUseCard}
+            testID="promo-quero-usar">
+            <Text style={[styles.btnText, {color: accent}]}>Quero usar</Text>
+          </Pressable>
+        ) : null}
+        {onReserve && d?.canReserve && d?.reservationLabel ? (
+          <Text style={styles.until}>Ao resgatar, fica reservado por {d.reservationLabel}.</Text>
         ) : null}
       </View>
     </View>
@@ -114,6 +156,12 @@ const styles = StyleSheet.create({
   savingsText: {color: '#FFFFFF', fontSize: 10, ...F.heavy, },
   info: {flex: 1, padding: 12, justifyContent: 'center'},
   cardUsed: {opacity: 0.6},
+  btn: {paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center', minHeight: 36},
+  btnGhost: {backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#E5E7EB'},
+  btnText: {...F.bold, color: '#FFFFFF', fontSize: 13},
+  reserved: {marginTop: 8, backgroundColor: '#ECFDF5', borderRadius: 10, padding: 10},
+  reservedTitle: {...F.bold, color: '#047857', fontSize: 13},
+  reservedHint: {fontSize: 12, color: '#065F46', marginTop: 2},
   planPill: {
     flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start',
     backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, marginTop: 6},
