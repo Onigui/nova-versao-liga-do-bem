@@ -124,7 +124,7 @@ export async function sessionStillValid(db: any, userId: string, iatSec: number)
       await ensureAuthGuardSchema(db);
       const rows: any[] = await runAsSystem(() =>
         db.$queryRawUnsafe(
-          `SELECT "isActive", EXTRACT(EPOCH FROM "tokensValidAfter")::bigint AS va FROM users WHERE id = $1`,
+          `SELECT "isActive", FLOOR(EXTRACT(EPOCH FROM "tokensValidAfter"))::bigint AS va FROM users WHERE id = $1`,
           userId,
         ),
       );

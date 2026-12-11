@@ -6167,7 +6167,8 @@ async function handleRequest(req: any, res: any) {
         }
         if (!isAuthorized) return res.status(401).json({ error: 'Invalid token' });
 
-        const status = (req.query?.status || '').toString();
+        const statusRaw = (req.query?.status || '').toString().toUpperCase();
+        const status = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', 'EXPIRED'].includes(statusRaw) ? statusRaw : '';
         const page = Math.max(1, parseInt(String(req.query?.page || '1'), 10) || 1);
         const limit = Math.min(100, Math.max(1, parseInt(String(req.query?.limit || '20'), 10) || 20));
         const offset = (page - 1) * limit;
