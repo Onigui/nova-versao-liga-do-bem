@@ -57,6 +57,7 @@ import { handleOrgs, isOrgPath, isPlatformAdmin, userOrgId, ensureOrgSchema, cur
 import { HOMOLOG_PATH, captureHomologWebhook, loadLatest, reportToText, runHomologation } from './lib/pagbankHomolog';
 import { handleHome } from './lib/home';
 import { audienceFilter } from './lib/inbox';
+import { loginBlocked, noteLoginFail, clearLoginFails, clientIp, TOO_MANY_LOGINS, sessionStillValid, revokeUserSessions, forgetSession } from './lib/authGuard';
 import { dbDiagnostics, dbStatsStore, instrumentDb } from './lib/dbTiming';
 import { currentOrgId, ensureIsolationSchema, isolationOn, orgScope, scopeDb, runAsSystem } from './lib/tenant';
 import { withTenant } from './lib/tenantRequest';
@@ -407,7 +408,40 @@ function registerDeadTokenHandler() {
   });
 }
 
+/** Texto técnico (banco, Prisma, pilha de erro) não vai para quem chamou: só para o log. */
+const TECH_ERROR = /prisma|invalid `|\bSQL\b|relation "|column "|syntax|violates|constraint|ECONN|ETIMEDOUT|ENOTFOUND|timeout|\n\s+at |TypeError|ReferenceError|Cannot read|undefined is not|JSON at position|pg_|P20\d\d|42P01|42703|23505/i;
+export function sanitizeErrorBody(status: number, body: any): any {
+  if (!(status >= 500) || !body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const out: any = { ...body };
+  for (const k of ['detail', 'details', 'stack', 'sql', 'query']) delete out[k];
+  for (const k of ['error', 'message', 'warning']) {
+    if (typeof out[k] === 'string' && TECH_ERROR.test(out[k])) out[k] = k === 'error' ? 'Erro interno do servidor' : undefined;
+  }
+  return out;
+}
+
+/** Origens que podem chamar a API com credenciais: projetos *.vercel.app, domínios SóciONG e localhost. */
+export function corsOriginAllowed(origin: string): boolean {
+  if (!origin) return false;
+  return /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)
+    || /^https:\/\/([a-z0-9-]+\.)*(sociong\.com\.br|sociong\.com|ligadobem\.org\.br|ligadobem\.com\.br)$/i.test(origin)
+    || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+}
+
 async function handleRequest(req: any, res: any) {
+  if (res && typeof res.json === 'function' && !res.__sanitized) {
+    const origJson = res.json.bind(res);
+    res.__sanitized = true;
+    res.json = (b: any) => {
+      const st = Number(res.statusCode || 200);
+      if (st >= 500 && b && typeof b === 'object') {
+        const clean = sanitizeErrorBody(st, b);
+        if (JSON.stringify(clean) !== JSON.stringify(b)) console.warn('🧽 erro técnico ocultado da resposta:', String(b.error || b.message || '').slice(0, 300), b.detail || b.details || '');
+        return origJson(clean);
+      }
+      return origJson(b);
+    };
+  }
   // CORS - Permitir todos os subdomínios Vercel
   // IMPORTANTE: Headers CORS devem ser definidos ANTES de qualquer processamento
   const origin = req.headers?.origin;
@@ -425,7 +459,7 @@ async function handleRequest(req: any, res: any) {
   let allowOrigin = '*';
   if (origin) {
     // Se for subdomínio Vercel, permitir
-    if (origin.includes('.vercel.app') || origin.includes('vercel.app') || origin.includes('localhost')) {
+    if (corsOriginAllowed(origin)) {
       allowOrigin = origin;
     } else if (allowedOrigins.includes(origin)) {
       allowOrigin = origin;
@@ -504,6 +538,22 @@ async function handleRequest(req: any, res: any) {
     if (access) {
       const decision = decideAdminAccess({ path, method, isPlatform: access.isPlatform, scope: access.scope });
       if (!decision.ok) { const d = decision as { status: number; error: string }; return res.status(d.status).json({ error: d.error }); }
+    }
+  }
+  // Sessão encerrada: conta desativada/excluída ou senha trocada derruba tokens antigos (cache de 30s)
+  if (!path.startsWith('/api/auth/') && !path.startsWith('/api/webhooks/') && !path.includes('/cron/') && path !== '/api/ping') {
+    const dbSess = getPrisma();
+    const sessTokens = [extractBearerToken(req), readHeader(req, 'x-admin-token')].filter(Boolean) as string[];
+    if (dbSess) {
+      for (const t of sessTokens) {
+        if (isDemoAdminToken(t)) continue;
+        let d: any = null;
+        try { d = jwt.verify(t, JWT_SECRET); } catch { continue; }
+        const uid = d?.userId || d?.id;
+        if (uid && !(await sessionStillValid(dbSess, String(uid), Number(d?.iat || 0)))) {
+          return res.status(401).json({ error: 'Sua sessão foi encerrada. Entre de novo.', code: 'SESSION_REVOKED' });
+        }
+      }
     }
   }
   // Várias ONGs: cria a tabela de ONGs e a coluna "orgId" (uma vez por instância; não bloqueia)
@@ -1226,12 +1276,17 @@ async function handleRequest(req: any, res: any) {
       if (!email || !password) {
         return res.status(400).json({ error: 'Email e senha são obrigatórios' });
       }
+      const ipAdm = clientIp(req);
+      if (db && (await loginBlocked(db, 'admin', email, ipAdm))) {
+        return res.status(429).json({ error: TOO_MANY_LOGINS, code: 'TOO_MANY_ATTEMPTS' });
+      }
 
       if (db) {
         try {
           const user = await db.user.findUnique({ where: { email } });
           if (user && user.isActive) {
             const ok = await bcrypt.compare(password, user.password);
+            if (ok) await clearLoginFails(db, 'admin', email);
             if (ok && String(user.role).toUpperCase() === 'ADMIN') {
               const token = generateToken({
                 userId: user.id,
@@ -1274,6 +1329,7 @@ async function handleRequest(req: any, res: any) {
         });
       }
 
+      if (db) await noteLoginFail(db, 'admin', email, ipAdm);
       return res.status(401).json({ error: 'Credenciais inválidas' });
     }
 
@@ -1958,6 +2014,11 @@ async function handleRequest(req: any, res: any) {
           await db.$executeRawUnsafe(`UPDATE users SET "adminScope" = $2 WHERE id = $1`, memberId, normalizeScope(body?.adminScope)).catch(() => null);
         }
         adminScopeCache.delete(memberId);
+        if (updateData.isActive === false || (updateData.role && String(updateData.role) !== String(target[0].role).toUpperCase())) {
+          await revokeUserSessions(db, memberId);
+        } else {
+          forgetSession(memberId);
+        }
         return res.status(200).json({ message: 'Membro atualizado com sucesso', member });
       } catch (error: any) {
         console.error('❌ Erro ao atualizar membro:', error);
@@ -2024,6 +2085,10 @@ async function handleRequest(req: any, res: any) {
       if (!u || u.isActive === false) {
         return res.status(401).json({ error: 'Conta inativa. Fale com a sua ONG.', code: 'USER_INACTIVE' });
       }
+      forgetSession(String(u.id));
+      if (!(await sessionStillValid(db, String(u.id), Number(decoded?.iat || 0)))) {
+        return res.status(401).json({ error: 'Sua sessão foi encerrada. Entre de novo.', code: 'SESSION_REVOKED' });
+      }
       const cpf = u.cpf && String(u.cpf).trim() !== '' && u.cpf !== '00000000000' ? u.cpf : null;
       return res.status(200).json({
         token: generateToken({ userId: u.id, email: u.email, role: u.role, orgId: await userOrgId(db, u.id) }),
@@ -2043,7 +2108,10 @@ async function handleRequest(req: any, res: any) {
           return res.status(400).json({ error: 'Email e senha são obrigatórios' });
         }
 
-        console.log('🔐 Login attempt');
+        const ipLogin = clientIp(req);
+        if (await loginBlocked(db, 'app', String(email), ipLogin)) {
+          return res.status(429).json({ error: TOO_MANY_LOGINS, code: 'TOO_MANY_ATTEMPTS' });
+        }
 
         // Find user (tentar buscar cpf se coluna existir)
         let user: any;
@@ -2096,12 +2164,9 @@ async function handleRequest(req: any, res: any) {
         }
 
         if (!user) {
-          console.log('❌ User not found');
+          await noteLoginFail(db, 'app', String(email), ipLogin);
           return res.status(401).json({ error: 'Credenciais inválidas' });
         }
-
-        console.log('👤 User found:', { id: user.id, isActive: user.isActive });
-        console.log('🔑 Password hash starts with:', user.password.substring(0, 10));
 
         // Check if password is hashed (bcrypt hashes start with $2a$, $2b$, or $2y$)
         const isPasswordHashed = user.password.startsWith('$2a$') || 
@@ -2112,29 +2177,18 @@ async function handleRequest(req: any, res: any) {
 
         if (isPasswordHashed) {
           // Password is hashed, use bcrypt.compare
-          console.log('🔐 Comparing with bcrypt (hashed password)');
           isPasswordValid = await bcrypt.compare(password, user.password);
         } else {
-          // Password is not hashed (legacy user), compare directly
-          console.log('⚠️ Password is not hashed (legacy user), comparing directly');
-          isPasswordValid = password === user.password;
-          
-          // If direct comparison works, hash the password for future use
-          if (isPasswordValid) {
-            console.log('✅ Legacy password match, updating to hashed password...');
-            const hashedPassword = await bcrypt.hash(password, 12);
-            await db.user.update({
-              where: { id: user.id },
-              data: { password: hashedPassword }
-            });
-            console.log('✅ Password updated to hashed format');
-          }
+          // Senha sem criptografia não é mais aceita (em produção já não existe nenhuma): quem tiver
+          // uma assim usa "Esqueci minha senha".
+          isPasswordValid = false;
         }
 
         if (!isPasswordValid) {
-          console.log('❌ Invalid password');
+          await noteLoginFail(db, 'app', String(email), ipLogin);
           return res.status(401).json({ error: 'Credenciais inválidas' });
         }
+        await clearLoginFails(db, 'app', String(email));
 
         // Check if user is active
         if (!user.isActive) {
@@ -2174,7 +2228,7 @@ async function handleRequest(req: any, res: any) {
         });
       } catch (error: any) {
         console.error('❌ Login error:', error);
-        return res.status(500).json({ error: error?.message || 'Erro interno do servidor' });
+        return res.status(500).json({ error: 'Erro interno do servidor' });
       }
     }
 
@@ -2476,6 +2530,9 @@ async function handleRequest(req: any, res: any) {
           hashedPassword,
           user.id
         );
+        // Senha nova: quem estava logado com a antiga (outro celular, alguém que pegou a senha) sai
+        await revokeUserSessions(db, user.id);
+        await clearLoginFails(db, 'app', String(email));
 
         // Invalida este e quaisquer outros códigos pendentes do e-mail
         await db.$executeRawUnsafe(

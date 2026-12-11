@@ -2895,7 +2895,7 @@
             `;
             notification.innerHTML = `
                 <span style="font-size: 1.5rem;">${type === 'success' ? '✅' : type === 'error' ? '❌' : 'ℹ️'}</span>
-                <span>${message}</span>
+                <span>${escHtml(message)}</span>
             `;
 
             notificationContainer.appendChild(notification);
@@ -3133,7 +3133,7 @@
                     // Não renderizar botões se não tiver ID
                     return `
                     <tr>
-                        <td>${company.name || 'N/A'}</td>
+                        <td>${escHtml(company.name || 'N/A')}</td>
                         <td>${company.category || 'N/A'}</td>
                         <td><span class="status-badge status-${company.status || 'inactive'}">${company.status === 'active' ? 'Ativo' : company.status === 'pending' ? 'Pendente' : 'Inativo'}</span></td>
                         <td>${company.discount || 'N/A'}</td>
@@ -3151,7 +3151,7 @@
                 
                 return `
                 <tr>
-                    <td>${company.name || 'N/A'}</td>
+                    <td>${escHtml(company.name || 'N/A')}</td>
                     <td>${company.category || 'N/A'}</td>
                     <td><span class="status-badge status-${company.status || 'inactive'}">${company.status === 'active' ? 'Ativo' : company.status === 'pending' ? 'Pendente' : 'Inativo'}</span></td>
                     <td>${company.discount || 'N/A'}</td>
@@ -3212,9 +3212,9 @@
             const tbody = document.getElementById('members-table-body');
             tbody.innerHTML = membersData.map(member => `
                 <tr>
-                    <td>${member.name}</td>
-                    <td>${member.email}</td>
-                    <td>${member.phone || 'N/A'}</td>
+                    <td>${escHtml(member.name)}</td>
+                    <td>${escHtml(member.email)}</td>
+                    <td>${escHtml(member.phone || 'N/A')}</td>
                     <td><span class="status-badge status-${member.isActive ? 'active' : 'inactive'}">${member.isActive ? 'Ativo' : 'Inativo'}</span></td>
                     <td>${({ADMIN:'Administrador',MEMBER:'Membro',VOLUNTEER:'Voluntário',PARTNER:'Parceiro'})[member.role] || member.role || '—'}${member.role === 'ADMIN' && member.adminScope ? `<div class="muted" style="font-size:.75rem;">${ADMIN_SCOPE_SHORT[member.adminScope] || ''}</div>` : ''}</td>
                     <td>${new Date(member.createdAt).toLocaleDateString('pt-BR')}</td>
@@ -3769,11 +3769,11 @@
                     const dest = n.userName || n.userEmail || 'Usuário';
                     return `<tr>
                         <td>${date}</td>
-                        <td>${n.title || '-'}</td>
+                        <td>${escHtml(n.title || '-')}</td>
                         <td><span class="status-badge status-active">${typeLabel[n.type] || n.type || '-'}</span></td>
                         <td>${dest}</td>
                         <td>${n.isRead ? 'Lida' : 'Não lida'}</td>
-                        <td><button class="btn btn-secondary" style="padding:4px 8px;font-size:12px;" onclick="alert(${JSON.stringify((n.body || '').slice(0, 200))})">Ver</button></td>
+                        <td><button class="btn btn-secondary" style="padding:4px 8px;font-size:12px;" onclick="alert(${escHtml(JSON.stringify((n.body || '').slice(0, 200)))})">Ver</button></td>
                     </tr>`;
                 }).join('');
             } catch (error) {
@@ -3820,7 +3820,7 @@
                     const end = m.endDate ? new Date(m.endDate).toLocaleDateString('pt-BR') : '-';
                     const fee = Number(m.monthlyFee || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
                     return `<tr>
-                        <td>${name}<br><small>${m.user?.email || ''}</small></td>
+                        <td>${escHtml(name)}<br><small>${escHtml(m.user?.email || '')}</small></td>
                         <td>${m.memberId || '-'}</td>
                         <td><span class="status-badge ${m.status === 'ACTIVE' ? 'status-active' : 'status-pending'}">${m.status}</span></td>
                         <td>${start}</td>
@@ -3906,7 +3906,7 @@
                     const period = r.month ? `${String(r.month).padStart(2, '0')}/${r.year}` : String(r.year);
                     const fmt = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
                     return `<tr>
-                        <td>${r.title}</td>
+                        <td>${escHtml(r.title)}</td>
                         <td>${r.type}</td>
                         <td>${period}</td>
                         <td>${fmt(income)}</td>
@@ -4022,9 +4022,9 @@
                 tbody.innerHTML = list.map((v) => {
                     const start = v.startDate ? new Date(v.startDate).toLocaleDateString('pt-BR') : '-';
                     return `<tr>
-                        <td>${v.user?.name || '-'}</td>
-                        <td>${v.user?.email || '-'}</td>
-                        <td>${v.user?.phone || '-'}</td>
+                        <td>${escHtml(v.user?.name || '-')}</td>
+                        <td>${escHtml(v.user?.email || '-')}</td>
+                        <td>${escHtml(v.user?.phone || '-')}</td>
                         <td>${v.role || '-'}</td>
                         <td>${start}</td>
                         <td>${v.isActive ? '<span class="status-badge status-active">Ativo</span>' : '<span class="status-badge status-inactive">Inativo</span>'}</td>
@@ -4184,7 +4184,7 @@
                             ${getPaymentStatusLabel(payment.status)}
                         </span>
                     </td>
-                    <td>${payment.user ? payment.user.name : payment.userName || payment.donorName || 'N/A'}</td>
+                    <td>${escHtml(payment.user ? payment.user.name : payment.userName || payment.donorName || 'N/A')}</td>
                     <td>${payment.gateway || payment.method || 'PIX'}</td>
                     <td>
                         ${payment.status === 'PENDING' ? `
@@ -4360,7 +4360,7 @@
                                 <form id="edit-company-form">
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Nome da Empresa</label>
-                                        <input type="text" id="edit-name" value="${company.name}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                                        <input type="text" id="edit-name" value="${escHtml(company.name)}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Categoria</label>
@@ -4375,23 +4375,23 @@
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Descrição</label>
-                                        <textarea id="edit-description" rows="3" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">${company.description || ''}</textarea>
+                                        <textarea id="edit-description" rows="3" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">${escHtml(company.description || '')}</textarea>
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Email</label>
-                                        <input type="email" id="edit-email" value="${company.email || ''}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                                        <input type="email" id="edit-email" value="${escHtml(company.email || '')}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Telefone</label>
-                                        <input type="tel" id="edit-phone" value="${company.phone || ''}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                                        <input type="tel" id="edit-phone" value="${escHtml(company.phone || '')}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Endereço</label>
-                                        <input type="text" id="edit-address" value="${company.address || ''}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                                        <input type="text" id="edit-address" value="${escHtml(company.address || '')}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Cidade, Estado (ex: Botucatu, SP)</label>
-                                        <input type="text" id="edit-location" value="${company.city || ''}, ${company.state || ''}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                                        <input type="text" id="edit-location" value="${escHtml(company.city || '')}, ${company.state || ''}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
                                     </div>
                                 </form>
                             </div>
@@ -4610,15 +4610,15 @@
                                 <form id="edit-member-form">
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Nome Completo</label>
-                                        <input type="text" id="edit-member-name" value="${member.name}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                                        <input type="text" id="edit-member-name" value="${escHtml(member.name)}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Email</label>
-                                        <input type="email" id="edit-member-email" value="${member.email}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                                        <input type="email" id="edit-member-email" value="${escHtml(member.email)}" required style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Telefone</label>
-                                        <input type="tel" id="edit-member-phone" value="${member.phone || ''}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                                        <input type="tel" id="edit-member-phone" value="${escHtml(member.phone || '')}" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
                                     </div>
                                     <div class="form-group" style="margin-bottom: 16px;">
                                         <label style="display: block; margin-bottom: 8px; font-weight: 600;">Pontos</label>
@@ -4811,9 +4811,9 @@
                     const date = a.applicationDate ? new Date(a.applicationDate).toLocaleDateString('pt-BR') : '—';
                     return `
                         <tr>
-                            <td>${a.animal?.name || '—'}</td>
-                            <td>${a.user?.name || '—'}</td>
-                            <td>${a.user?.email || ''}<br>${a.user?.phone || ''}</td>
+                            <td>${escHtml(a.animal?.name || '—')}</td>
+                            <td>${escHtml(a.user?.name || '—')}</td>
+                            <td>${escHtml(a.user?.email || '')}<br>${escHtml(a.user?.phone || '')}</td>
                             <td><span class="status-badge">${a.status}</span></td>
                             <td>${date}</td>
                             <td>
@@ -4874,8 +4874,8 @@
                     const from = d.validFrom ? new Date(d.validFrom).toLocaleDateString('pt-BR') : '—';
                     return `
                         <tr>
-                            <td>${d.partner?.name || '—'}</td>
-                            <td>${d.name || '—'}</td>
+                            <td>${escHtml(d.partner?.name || '—')}</td>
+                            <td>${escHtml(d.name || '—')}</td>
                             <td>${value}</td>
                             <td>${from} → ${until}</td>
                             <td><span class="status-badge ${d.isActive ? 'status-active' : 'status-pending'}">${d.isActive ? 'Ativo' : 'Inativo'}</span></td>
@@ -4894,7 +4894,7 @@
 
         // ========== ACESSOS DO APP PARCEIROS ==========
         let partnerAccessId = null;
-        const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        function escHtml(v) { return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
         function adminHeaders() {
             const token = localStorage.getItem('admin_token');
             return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, 'X-Admin-Token': token };
@@ -6274,7 +6274,7 @@
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             const data = response.ok ? await response.json() : { companies: [] };
-            select.innerHTML = (data.companies || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('') || '<option value="">Nenhuma empresa</option>';
+            select.innerHTML = (data.companies || []).map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('') || '<option value="">Nenhuma empresa</option>';
         }
 
         let discountPlanOptions = null;
@@ -6469,13 +6469,13 @@
                     <tr>
                         <td>
                             ${animal.image 
-                                ? `<img src="${animal.image}" alt="${animal.name}" style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px;">`
+                                ? `<img src="${escHtml(animal.image)}" alt="${escHtml(animal.name)}" style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px;">`
                                 : '<div style="width: 50px; height: 50px; background: #F3F4F6; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #9CA3AF;">🐾</div>'
                             }
                         </td>
-                        <td><strong>${animal.name}</strong></td>
-                        <td>${speciesMap[animal.species] || animal.species}</td>
-                        <td>${animal.breed || 'N/A'}</td>
+                        <td><strong>${escHtml(animal.name)}</strong></td>
+                        <td>${escHtml(speciesMap[animal.species] || animal.species)}</td>
+                        <td>${escHtml(animal.breed || 'N/A')}</td>
                         <td>${ageText}</td>
                         <td>${genderMap[animal.gender] || animal.gender}</td>
                         <td>${statusBadge}</td>
@@ -6845,8 +6845,8 @@
                     <tr>
                         <td>
                             <div style="display: flex; flex-direction: column; gap: 4px;">
-                                <strong style="color: #1F2937; font-size: 14px;">${event.title}</strong>
-                                ${event.description ? `<span style="color: #6B7280; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px;">${event.description.substring(0, 50)}${event.description.length > 50 ? '...' : ''}</span>` : ''}
+                                <strong style="color: #1F2937; font-size: 14px;">${escHtml(event.title)}</strong>
+                                ${event.description ? `<span style="color: #6B7280; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px;">${escHtml(event.description.substring(0, 50))}${event.description.length > 50 ? '...' : ''}</span>` : ''}
                             </div>
                         </td>
                         <td>
@@ -6862,8 +6862,8 @@
                         </td>
                         <td>
                             <div style="display: flex; flex-direction: column; gap: 2px;">
-                                ${event.location ? `<span style="color: #1F2937; font-size: 13px;">${event.location}</span>` : ''}
-                                ${event.address ? `<span style="color: #6B7280; font-size: 11px;">${event.address}</span>` : ''}
+                                ${event.location ? `<span style="color: #1F2937; font-size: 13px;">${escHtml(event.location)}</span>` : ''}
+                                ${event.address ? `<span style="color: #6B7280; font-size: 11px;">${escHtml(event.address)}</span>` : ''}
                                 ${!event.location && !event.address ? '<span style="color: #9CA3AF;">-</span>' : ''}
                             </div>
                         </td>
@@ -7243,7 +7243,7 @@
                             return `
                                 <tr style="border-bottom: 1px solid #E5E7EB;">
                                     <td style="padding: 12px; color: #6B7280; font-size: 13px;">${index + 1}</td>
-                                    <td style="padding: 12px; color: #1F2937; font-weight: 600; font-size: 13px;">${reg.userName || 'N/A'}</td>
+                                    <td style="padding: 12px; color: #1F2937; font-weight: 600; font-size: 13px;">${escHtml(reg.userName || 'N/A')}</td>
                                     <td style="padding: 12px; color: #6B7280; font-size: 13px;">${reg.userEmail || '-'}</td>
                                     <td style="padding: 12px; color: #6B7280; font-size: 13px;">${reg.userPhone || '-'}</td>
                                     <td style="padding: 12px; color: #6B7280; font-size: 13px;">${formattedRegDate}</td>
@@ -7352,7 +7352,7 @@
                                 return `
                                     <tr>
                                         <td>${index + 1}</td>
-                                        <td>${reg.userName || 'N/A'}</td>
+                                        <td>${escHtml(reg.userName || 'N/A')}</td>
                                         <td>${reg.userEmail || '-'}</td>
                                         <td>${reg.userPhone || '-'}</td>
                                         <td>${formattedRegDate}</td>
@@ -7417,8 +7417,8 @@
             tbody.innerHTML = helpInfoList.map(info => `
                 <tr>
                     <td>${info.category}</td>
-                    <td>${info.title}</td>
-                    <td>${info.description || '-'}</td>
+                    <td>${escHtml(info.title)}</td>
+                    <td>${escHtml(info.description || '-')}</td>
                     <td>${info.order}</td>
                     <td><span class="badge ${info.isActive ? 'badge-success' : 'badge-danger'}">${info.isActive ? 'Ativo' : 'Inativo'}</span></td>
                     <td>
@@ -7690,19 +7690,19 @@
                         </div>
                         <div class="help-info-item-field">
                             <label>Título *</label>
-                            <input type="text" value="${item.title || ''}" onchange="updateHelpInfoItemField('${item.id}', 'title', this.value)" placeholder="Ex: Celular do Gui" required>
+                            <input type="text" value="${escHtml(item.title || '')}" onchange="updateHelpInfoItemField('${item.id}', 'title', this.value)" placeholder="Ex: Celular do Gui" required>
                         </div>
                         <div class="help-info-item-field help-info-item-field-full" id="field-phone-${item.id}" style="display: ${item.type === 'phone' ? 'block' : 'none'};">
                             <label>Telefone *</label>
-                            <input type="text" value="${item.phone || ''}" onchange="updateHelpInfoItemField('${item.id}', 'phone', this.value)" placeholder="(14) 99999-9999" ${item.type === 'phone' ? 'required' : ''}>
+                            <input type="text" value="${escHtml(item.phone || '')}" onchange="updateHelpInfoItemField('${item.id}', 'phone', this.value)" placeholder="(14) 99999-9999" ${item.type === 'phone' ? 'required' : ''}>
                         </div>
                         <div class="help-info-item-field help-info-item-field-full" id="field-address-${item.id}" style="display: ${item.type === 'address' ? 'block' : 'none'};">
                             <label>Endereço *</label>
-                            <input type="text" value="${item.address || ''}" onchange="updateHelpInfoItemField('${item.id}', 'address', this.value)" placeholder="Rua, Número, Bairro, Cidade" ${item.type === 'address' ? 'required' : ''}>
+                            <input type="text" value="${escHtml(item.address || '')}" onchange="updateHelpInfoItemField('${item.id}', 'address', this.value)" placeholder="Rua, Número, Bairro, Cidade" ${item.type === 'address' ? 'required' : ''}>
                         </div>
                         <div class="help-info-item-field help-info-item-field-full" id="field-email-${item.id}" style="display: ${item.type === 'email' ? 'block' : 'none'};">
                             <label>Email *</label>
-                            <input type="email" value="${item.email || ''}" onchange="updateHelpInfoItemField('${item.id}', 'email', this.value)" placeholder="contato@exemplo.com" ${item.type === 'email' ? 'required' : ''}>
+                            <input type="email" value="${escHtml(item.email || '')}" onchange="updateHelpInfoItemField('${item.id}', 'email', this.value)" placeholder="contato@exemplo.com" ${item.type === 'email' ? 'required' : ''}>
                         </div>
                         <div class="help-info-item-field help-info-item-field-full" id="field-website-${item.id}" style="display: ${item.type === 'website' ? 'block' : 'none'};">
                             <label>Website *</label>
@@ -7710,11 +7710,11 @@
                         </div>
                         <div class="help-info-item-field help-info-item-field-full" id="field-text-${item.id}" style="display: ${item.type === 'text' ? 'block' : 'none'};">
                             <label>Texto *</label>
-                            <textarea style="width: 100%; padding: 8px; border: 1px solid #D1D5DB; border-radius: 4px; font-size: 14px; min-height: 60px; box-sizing: border-box;" onchange="updateHelpInfoItemField('${item.id}', 'description', this.value)" placeholder="Informação de texto" ${item.type === 'text' ? 'required' : ''}>${item.description || ''}</textarea>
+                            <textarea style="width: 100%; padding: 8px; border: 1px solid #D1D5DB; border-radius: 4px; font-size: 14px; min-height: 60px; box-sizing: border-box;" onchange="updateHelpInfoItemField('${item.id}', 'description', this.value)" placeholder="Informação de texto" ${item.type === 'text' ? 'required' : ''}>${escHtml(item.description || '')}</textarea>
                         </div>
                         <div class="help-info-item-field help-info-item-field-full" id="field-guide-${item.id}" style="display: ${item.type === 'guide' ? 'block' : 'none'};">
                             <label>Resumo do guia</label>
-                            <textarea style="width: 100%; padding: 8px; border: 1px solid #D1D5DB; border-radius: 4px; font-size: 14px; min-height: 50px; box-sizing: border-box; margin-bottom: 8px;" onchange="updateHelpInfoItemField('${item.id}', 'description', this.value)" placeholder="Explicação curta do que fazer">${item.description || ''}</textarea>
+                            <textarea style="width: 100%; padding: 8px; border: 1px solid #D1D5DB; border-radius: 4px; font-size: 14px; min-height: 50px; box-sizing: border-box; margin-bottom: 8px;" onchange="updateHelpInfoItemField('${item.id}', 'description', this.value)" placeholder="Explicação curta do que fazer">${escHtml(item.description || '')}</textarea>
                             <label>Passos (um por linha) *</label>
                             <textarea style="width: 100%; padding: 8px; border: 1px solid #D1D5DB; border-radius: 4px; font-size: 14px; min-height: 120px; box-sizing: border-box; margin-bottom: 8px;" onchange="updateHelpInfoItemSteps('${item.id}', this.value)" placeholder="Passo 1&#10;Passo 2&#10;Passo 3" ${item.type === 'guide' ? 'required' : ''}>${Array.isArray(item.steps) ? item.steps.join('\n') : ''}</textarea>
                             <label>Aviso (opcional)</label>
