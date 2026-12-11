@@ -4266,6 +4266,12 @@ async function handleRequest(req: any, res: any) {
         const petId = path.split('/api/user/pets/')[1];
         const { name, species, breed, birthDate, photo, gender, color, weight, microchip, notes } = body;
 
+        // Dono primeiro: antes, o pet era alterado e só depois conferido (a alteração já tinha acontecido)
+        const owned = await db.pet.findFirst({ where: { id: petId, userId }, select: { id: true } });
+        if (!owned) {
+          return res.status(404).json({ error: 'Pet não encontrado' });
+        }
+
         const pet = await db.pet.update({
           where: { id: petId },
           data: {

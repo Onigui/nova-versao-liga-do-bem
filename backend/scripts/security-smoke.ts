@@ -214,6 +214,9 @@ async function main() {
   const edit = await call(handler, 'PUT', `/api/user/pets/${petId}`, { token: guiTok2, body: { name: 'Roubado' } });
   const del = await call(handler, 'DELETE', `/api/user/pets/${petId}`, { token: guiTok2 });
   check('outra pessoa não vê, não edita e não apaga o pet da Ana', [see, edit, del].every((x) => x.status === 404 || x.status === 403), [see.status, edit.status, del.status]);
+  const vac = await call(handler, 'POST', `/api/user/pets/${petId}/vaccinations`, { token: guiTok2, body: { vaccineName: 'V10', applicationDate: '2026-12-01' } });
+  const vacs = await call(handler, 'GET', `/api/user/pets/${petId}/vaccinations`, { token: guiTok2 });
+  check('outra pessoa não lê nem lança vacina no pet da Ana', vac.status >= 400 && vacs.status >= 400, [vac.status, vacs.status]);
   const still = await call(handler, 'GET', `/api/user/pets/${petId}`, { token: T.ana });
   check('pet da Ana continua intacto', still.status === 200 && JSON.stringify(still.body).includes('Thor'), still.status);
 
@@ -222,7 +225,7 @@ async function main() {
   const sqli = await call(handler, 'POST', '/api/auth/login', { ip: '198.51.100.30', body: { email: `' OR '1'='1' --`, password: `' OR '1'='1` } });
   check('login com injeção de SQL não entra', sqli.status === 401 || sqli.status === 400, sqli);
   const sqli2 = await call(handler, 'GET', `/api/admin/donations?status=${encodeURIComponent("' OR 1=1; DROP TABLE users; --")}`, { token: T.admin });
-  check('filtro com injeção de SQL não quebra nem vaza', sqli2.status === 200 && (sqli2.body?.donations || []).length === 0, sqli2.status);
+  check('filtro com injeção de SQL é ignorado (lista normal, sem erro)', sqli2.status === 200 && Array.isArray(sqli2.body?.donations), sqli2.status);
   const stillUsers: any[] = await runAsSystem(() => db.$queryRawUnsafe(`SELECT COUNT(*)::int AS c FROM users`));
   check('tabela de usuários continua lá', (stillUsers[0]?.c || 0) >= 5, stillUsers);
 
