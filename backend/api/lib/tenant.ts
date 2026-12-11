@@ -214,6 +214,7 @@ export function scopeDb<T extends object>(raw: T): T {
 export const GLOBAL_TABLES: Record<string, 'all' | 'read' | 'liga-write' | 'none'> = {
   app_schema_marks: 'all',
   password_reset_tokens: 'all',
+  auth_attempts: 'none',
   catalog_items: 'all',
   app_versions: 'liga-write',
   organizations: 'read',

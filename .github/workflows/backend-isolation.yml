@@ -5,7 +5,13 @@ on:
   pull_request:
     paths:
       - 'backend/**'
+      - 'admin/**'
       - '.github/workflows/backend-isolation.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'backend/**'
+      - 'admin/**'
   workflow_dispatch:
 
 jobs:
@@ -30,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
@@ -40,3 +46,5 @@ jobs:
       - run: npx --yes tsx@4.19.2 scripts/two-orgs-smoke.ts
       # Limite das promoções (corrida entre caixas), vaquinhas e aviso de vencimento pelas rotas de verdade
       - run: npx --yes tsx@4.19.2 scripts/promo-campaign-smoke.ts
+      # Testes de ataque: força bruta, token falso/vencido, sessão encerrada, IDOR, SQL injection, XSS no painel
+      - run: npx --yes tsx@4.19.2 scripts/security-smoke.ts

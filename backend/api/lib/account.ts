@@ -13,6 +13,7 @@
  */
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import { loginBlocked, noteLoginFail, clientIp, forgetSession } from './authGuard';
 
 type Ctx = {
   req: any;
@@ -76,6 +77,7 @@ export async function deleteAccount(db: any, userId: string): Promise<void> {
     `excluida+${userId}@contas.ligadobem.invalid`,
     unusable,
   );
+  forgetSession(userId);
 }
 
 async function checkUser(db: any, where: { id?: string; email?: string }, password: string) {
@@ -166,13 +168,13 @@ export async function handleAccount(ctx: Ctx): Promise<boolean> {
       res.status(400).json({ error: 'Informe o e-mail e a senha da conta.' });
       return true;
     }
-    if (tooMany(email)) {
+    if (tooMany(email) || (await loginBlocked(db, 'app', email, clientIp(ctx.req)))) {
       res.status(429).json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
       return true;
     }
     const check = await checkUser(db, { email }, body.password);
     if (check.error) {
-      if (check.status === 401) noteFail(email);
+      if (check.status === 401) { noteFail(email); await noteLoginFail(db, 'app', email, clientIp(ctx.req)); }
       res.status(check.status).json({ error: check.status === 401 ? 'E-mail ou senha incorretos.' : check.error });
       return true;
     }
